@@ -175,6 +175,9 @@
         {
           "type": "object",
           "properties": {
+            "animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
             "font-family": {
               "type": "string",
               "default": "monospace",
@@ -198,6 +201,15 @@
             "header-menu-stack": {
               "$ref": "#/$defs/HeaderMenuStack"
             },
+            "hover-animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "hover-transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 150,
+              "minimum": 0
+            },
             "icon-size": {
               "type": "integer",
               "format": "int32",
@@ -212,6 +224,12 @@
             },
             "menu-draw-config": {
               "$ref": "#/$defs/MenuDrawConfig"
+            },
+            "transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 250,
+              "minimum": 0
             },
             "tray-gap": {
               "type": "integer",
@@ -357,6 +375,10 @@
     "Dock": {
       "type": "object",
       "properties": {
+        "active-border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
         "animation-curve": {
           "$ref": "#/$defs/Curve"
         },
@@ -399,8 +421,23 @@
           "default": 260,
           "minimum": 0
         },
+        "gap": {
+          "description": "Gap between windows. `windows.gap` overrides it when set.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
         "grid-align": {
           "$ref": "#/$defs/Align"
+        },
+        "hover-animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "hover-transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 160,
+          "minimum": 0
         },
         "ignore-exclusive": {
           "type": "boolean",
@@ -428,6 +465,12 @@
         "offset": {
           "$ref": "#/$defs/NumOrRelative"
         },
+        "padding": {
+          "description": "Uniform inner padding inherited by workspaces and windows.",
+          "type": "number",
+          "format": "double",
+          "default": 5.0
+        },
         "pin-key": {
           "type": "integer",
           "format": "uint32",
@@ -452,6 +495,10 @@
           "default": 1500,
           "minimum": 0
         },
+        "pop-on-focus-change": {
+          "type": "boolean",
+          "default": true
+        },
         "position": {
           "type": [
             "string",
@@ -466,6 +513,39 @@
         },
         "preview-size": {
           "$ref": "#/$defs/NumOrRelative"
+        },
+        "section-gap": {
+          "description": "Gap between workspace groups. `workspaces.gap` overrides it when set.",
+          "type": "number",
+          "format": "double",
+          "default": 20.0
+        },
+        "separator-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "separator-margin": {
+          "description": "Optional separator margin. Defaults to the resolved padding.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "separator-radius": {
+          "description": "Optional separator radius. Defaults to `separator-width / 2`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "separator-width": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
         },
         "transition-duration": {
           "type": "integer",
@@ -663,6 +743,17 @@
           "description": "relative number",
           "type": "string",
           "pattern": "^(\\d+(\\.\\d+)?)%\\s*(.*)$"
+        }
+      ]
+    },
+    "OptionalMargins": {
+      "description": "Optional detailed margin block used for per-section overrides.\n\n`knus` only implements `Decode` for optional scalar values, so a nested\noptional node needs a small newtype that tracks whether the block was\npresent in the configuration.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NumMargins"
+        },
+        {
+          "type": "null"
         }
       ]
     },
@@ -1290,7 +1381,10 @@
           "default": "#00000000"
         },
         "active-border-color": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "default": "#00000000"
         },
         "active-fg-color": {
@@ -1307,18 +1401,27 @@
           "default": "#00000000"
         },
         "border-color": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "default": "#00000000"
         },
         "border-radius": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
-          "default": 5.0
+          "default": null
         },
         "border-width": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
-          "default": 1.0
+          "default": null
         },
         "fg-color": {
           "type": "string",
@@ -1341,9 +1444,12 @@
           "default": 16
         },
         "gap": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": null
         },
         "hover-bg-color": {
           "type": "string",
@@ -1379,26 +1485,46 @@
           "default": 1.4
         },
         "margins": {
-          "$ref": "#/$defs/NumMargins"
+          "$ref": "#/$defs/OptionalMargins"
+        },
+        "padding": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
         },
         "separator-color": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "default": "#00000000"
         },
         "separator-margin": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
-          "default": 6.0
+          "default": null
         },
         "separator-radius": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": null
         },
         "separator-width": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": null
         },
         "show-titles": {
           "$ref": "#/$defs/ShowTitles"
@@ -1612,7 +1738,10 @@
           "default": "#00000000"
         },
         "active-border-color": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "default": "#00000000"
         },
         "active-fg-color": {
@@ -1624,18 +1753,27 @@
           "default": "#00000000"
         },
         "border-color": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "default": "#00000000"
         },
         "border-radius": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
-          "default": 10.0
+          "default": null
         },
         "border-width": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": null
         },
         "fg-color": {
           "type": "string",
@@ -1658,12 +1796,23 @@
           "default": 26
         },
         "gap": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
-          "default": 20.0
+          "default": null
         },
         "margins": {
-          "$ref": "#/$defs/NumMargins"
+          "$ref": "#/$defs/OptionalMargins"
+        },
+        "padding": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
         },
         "rail-width": {
           "type": "number",
@@ -1671,23 +1820,35 @@
           "default": 3.0
         },
         "separator-color": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "default": "#00000000"
         },
         "separator-margin": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
-          "default": 6.0
+          "default": null
         },
         "separator-radius": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": null
         },
         "separator-width": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": null
         },
         "show-titles": {
           "type": "boolean",
