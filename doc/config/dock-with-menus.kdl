@@ -43,7 +43,7 @@ app-menu {
     }
     pinnable
     trigger-on-hover false
-    unpin-on "esc" "unfocus" "action"
+    unpin-on "esc" "action"
     keyboard-interactivity "exclusive"
     columns 5
     visible-rows 4
@@ -70,7 +70,7 @@ wrap-box {
     pinnable
     trigger-on-hover false
     unpin-on "esc" "unfocus" "action"
-    keyboard-interactivity "exclusive"
+    keyboard-interactivity "on-demand"
     gap 8
     outlook "board" {
         color "#10141bee"
