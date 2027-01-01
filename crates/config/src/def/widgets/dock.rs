@@ -21,6 +21,19 @@ pub enum ShowTitles {
     Only,
 }
 
+/// What scrolling on the dock does.
+#[derive(Debug, Default, Copy, Eq, Clone, DecodeScalar, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScrollAction {
+    /// Cycle focus between the windows of the output (default behavior).
+    #[default]
+    Windows,
+    /// Switch the active workspace of the dock output.
+    Workspace,
+    /// Resize the column of the window under the pointer.
+    Resize,
+}
+
 fn icon_fallback_deserialize<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,
@@ -386,6 +399,30 @@ pub struct DockConfig {
     #[knus(child, default = dt_windows())]
     #[serde(default = "dt_windows")]
     pub windows: Windows,
+
+    #[knus(child, default = dt_scroll_action(), unwrap(argument))]
+    #[serde(default = "dt_scroll_action")]
+    pub scroll_action: ScrollAction,
+
+    #[knus(child, default = dt_scroll_resize_step(), unwrap(argument))]
+    #[serde(default = "dt_scroll_resize_step")]
+    pub scroll_resize_step: f64,
+
+    #[knus(child, default = dt_scroll_cooldown_ms(), unwrap(argument))]
+    #[serde(default = "dt_scroll_cooldown_ms")]
+    pub scroll_cooldown_ms: u64,
+}
+
+impl DockConfig {
+    /// Proportion of the working area added or removed per resize scroll event.
+    /// Clamped so a malformed configuration cannot resize a column off-screen.
+    pub fn scroll_resize_step_clamped(&self) -> f64 {
+        if self.scroll_resize_step.is_finite() {
+            self.scroll_resize_step.clamp(0.01, 0.25)
+        } else {
+            dt_scroll_resize_step()
+        }
+    }
 }
 
 impl Default for DockConfig {
@@ -405,6 +442,9 @@ impl Default for DockConfig {
             margins: dt_margin(),
             workspaces: Workspaces::default(),
             windows: Windows::default(),
+            scroll_action: dt_scroll_action(),
+            scroll_resize_step: dt_scroll_resize_step(),
+            scroll_cooldown_ms: dt_scroll_cooldown_ms(),
         }
     }
 }
@@ -500,6 +540,9 @@ def_fallback!(dt_wi_separator_radius, f64, 0.0);
 def_fallback!(dt_wi_separator_color, Color, Color::rgba(255, 255, 255, 50));
 def_fallback!(dt_wi_gap, f64, 0.0);
 def_fallback!(dt_wi_hover_bg_color, Color, Color::rgba(255, 255, 255, 18));
+def_fallback!(dt_scroll_action, ScrollAction, ScrollAction::Windows);
+def_fallback!(dt_scroll_resize_step, f64, 0.05);
+def_fallback!(dt_scroll_cooldown_ms, u64, 120);
 def_fallback!(
     dt_wi_margin,
     NumMargins,
@@ -759,6 +802,9 @@ mod integration_tests {
         assert!(dock.widget.workspaces.show_titles);
         assert_eq!(dock.widget.windows.title_width, 260.0);
         assert_eq!(dock.widget.windows.icon_fallback.as_deref(), Some("?"));
+        assert_eq!(dock.widget.scroll_action, ScrollAction::Windows);
+        assert_eq!(dock.widget.scroll_resize_step, 0.05);
+        assert_eq!(dock.widget.scroll_cooldown_ms, 120);
     }
 
     #[test]
@@ -823,6 +869,66 @@ mod integration_tests {
                 dock.widget.windows.hover_bg_color,
                 parse_color("#12345678").unwrap()
             );
+        }
+    }
+
+    #[test]
+    fn scroll_settings_decode_from_kdl_and_json() {
+        let kdl = parse_kdl(
+            r##"dock {
+            edge "bottom"
+            scroll-action "resize"
+            scroll-resize-step 0.08
+            scroll-cooldown-ms 250
+        }"##,
+        )
+        .unwrap();
+        let json = parse_jsonc(
+            r##"{"widgets":[{"type":"dock","edge":"bottom",
+            "scroll-action":"workspace","scroll-resize-step":0.5,"scroll-cooldown-ms":0}]}"##,
+        )
+        .unwrap();
+        let WidgetConf::Dock(dock) = &kdl.widgets[0] else {
+            panic!("Expected dock")
+        };
+        assert_eq!(dock.widget.scroll_action, ScrollAction::Resize);
+        assert_eq!(dock.widget.scroll_resize_step, 0.08);
+        assert_eq!(dock.widget.scroll_cooldown_ms, 250);
+        assert_eq!(dock.widget.scroll_resize_step_clamped(), 0.08);
+
+        let WidgetConf::Dock(dock) = &json.widgets[0] else {
+            panic!("Expected dock")
+        };
+        assert_eq!(dock.widget.scroll_action, ScrollAction::Workspace);
+        assert_eq!(dock.widget.scroll_cooldown_ms, 0);
+        assert_eq!(dock.widget.scroll_resize_step_clamped(), 0.25);
+    }
+
+    #[test]
+    fn scroll_defaults_to_windows_without_changing_behavior() {
+        let config = DockConfig::default();
+        assert_eq!(config.scroll_action, ScrollAction::Windows);
+        assert_eq!(config.scroll_resize_step, 0.05);
+        assert_eq!(config.scroll_cooldown_ms, 120);
+    }
+
+    #[test]
+    fn scroll_resize_step_clamps_bounds_and_rejects_non_finite() {
+        for (raw, expected) in [
+            (0.0, 0.01),
+            (-1.0, 0.01),
+            (0.01, 0.01),
+            (0.25, 0.25),
+            (0.5, 0.25),
+            (f64::NAN, 0.05),
+            (f64::INFINITY, 0.05),
+            (f64::NEG_INFINITY, 0.05),
+        ] {
+            let config = DockConfig {
+                scroll_resize_step: raw,
+                ..Default::default()
+            };
+            assert_eq!(config.scroll_resize_step_clamped(), expected);
         }
     }
 }

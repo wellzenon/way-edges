@@ -175,6 +175,9 @@
         {
           "type": "object",
           "properties": {
+            "animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
             "font-family": {
               "type": "string",
               "default": "monospace",
@@ -198,6 +201,15 @@
             "header-menu-stack": {
               "$ref": "#/$defs/HeaderMenuStack"
             },
+            "hover-animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "hover-transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 150,
+              "minimum": 0
+            },
             "icon-size": {
               "type": "integer",
               "format": "int32",
@@ -212,6 +224,12 @@
             },
             "menu-draw-config": {
               "$ref": "#/$defs/MenuDrawConfig"
+            },
+            "transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 250,
+              "minimum": 0
             },
             "tray-gap": {
               "type": "integer",
@@ -402,6 +420,15 @@
         "grid-align": {
           "$ref": "#/$defs/Align"
         },
+        "hover-animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "hover-transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 160,
+          "minimum": 0
+        },
         "ignore-exclusive": {
           "type": "boolean",
           "default": false
@@ -452,6 +479,10 @@
           "default": 1500,
           "minimum": 0
         },
+        "pop-on-focus-change": {
+          "type": "boolean",
+          "default": true
+        },
         "position": {
           "type": [
             "string",
@@ -466,6 +497,20 @@
         },
         "preview-size": {
           "$ref": "#/$defs/NumOrRelative"
+        },
+        "scroll-action": {
+          "$ref": "#/$defs/ScrollAction"
+        },
+        "scroll-cooldown-ms": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 120,
+          "minimum": 0
+        },
+        "scroll-resize-step": {
+          "type": "number",
+          "format": "double",
+          "default": 0.05
         },
         "transition-duration": {
           "type": "integer",
@@ -992,6 +1037,26 @@
             "type",
             "cmd"
           ]
+        }
+      ]
+    },
+    "ScrollAction": {
+      "description": "What scrolling on the dock does.",
+      "oneOf": [
+        {
+          "description": "Cycle focus between the windows of the output (default behavior).",
+          "type": "string",
+          "const": "windows"
+        },
+        {
+          "description": "Switch the active workspace of the dock output.",
+          "type": "string",
+          "const": "workspace"
+        },
+        {
+          "description": "Resize the column of the window under the pointer.",
+          "type": "string",
+          "const": "resize"
         }
       ]
     },

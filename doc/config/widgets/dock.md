@@ -5,8 +5,34 @@ the widget's output, grouped in workspace order. `edge "top"` and `edge "bottom"
 use a horizontal layout; `edge "left"` and `edge "right"` use a vertical layout.
 
 - Left-click a window to focus it.
+- Double-click a window to center it on its output.
 - Middle-click a window to close it.
-- Scroll to cycle through windows on that output.
+- Scroll cycles through windows by default. See `scroll-action` below to switch
+  workspaces or resize the column under the pointer instead.
+
+## Scroll actions
+
+`scroll-action` selects what scrolling on the dock does:
+
+| Value         | Behavior |
+| ------------- | -------- |
+| `"windows"`   | Cycle focus between the windows on the output. This is the default and preserves the existing behavior. |
+| `"workspace"` | Switch the active workspace of the dock output, wrapping around. |
+| `"resize"`    | Resize the column of the window under the pointer. Tiled windows use a proportion of the working area; floating windows use logical pixels. |
+
+`scroll-resize-step` is the proportion applied per resize event (default `0.05`,
+clamped between `0.01` and `0.25`). `scroll-cooldown-ms` (default `120`) limits
+how often workspace switching and resizing trigger, so a touchpad gesture does
+not fire dozens of steps.
+
+```kdl
+dock {
+  edge "bottom"
+  scroll-action "workspace" // "windows" | "workspace" | "resize"
+  scroll-resize-step 0.05
+  scroll-cooldown-ms 120
+}
+```
 
 A minimal standalone configuration is available in [dock.kdl](../dock.kdl).
 Run it alongside your existing daemon from the repository root:
@@ -157,14 +183,17 @@ dock {
 }
 ```
 
-| Name          | Description                                                                                                                            |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| grid-align    | top-left, top-center, top-right, center-left, center-center, center-right, bottom-left, bottom-center, bottom-right |
-| color         | color                                                                                                                                  |
-| border-color  | color                                                                                                                                  |
-| border-width  | int                                                                                                                                    |
-| border-radius | int                                                                                                                                    |
-| margins       |                                                                                                                                        |
+| Name               | Description |
+| ------------------ | ----------- |
+| grid-align         | top-left, top-center, top-right, center-left, center-center, center-right, bottom-left, bottom-center, bottom-right |
+| color              | color |
+| border-color       | color |
+| border-width       | int |
+| border-radius      | int |
+| margins            | |
+| scroll-action      | windows (default), workspace, resize |
+| scroll-resize-step | float, proportion of the working area per resize event (default 0.05, clamped 0.01..0.25) |
+| scroll-cooldown-ms | int, minimum delay between workspace/resize scroll actions (default 120) |
 
 ## workspaces
 
