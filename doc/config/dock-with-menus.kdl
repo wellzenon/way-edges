@@ -17,7 +17,7 @@ dock {
             width 44
             height 44
             border-radius 8
-            action "toggle-widget" "app-drawer"
+            action "toggle" "app-drawer"
         }
     }
 
@@ -29,7 +29,7 @@ dock {
             width 44
             height 44
             border-radius 8
-            action "toggle-widget" "power-menu"
+            action "toggle" "power-menu"
         }
     }
 }

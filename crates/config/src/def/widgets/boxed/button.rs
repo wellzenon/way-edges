@@ -218,7 +218,7 @@ wrap-box {
     item "button" {
         index 0 1
         icon "view-app-grid"
-        action "toggle-widget" "app-drawer"
+        action "toggle" "app-drawer"
         close-on-action false
     }
 }
@@ -257,7 +257,7 @@ wrap-box {
                     "type": "button",
                     "index": [0, 0],
                     "label": "Apps",
-                    "action": {"type": "toggle-widget", "target": "app-drawer"}
+                    "action": {"type": "toggle", "target": "app-drawer"}
                 }]
             }]
         }"##;

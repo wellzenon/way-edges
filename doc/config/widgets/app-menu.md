@@ -2,7 +2,7 @@
 
 An on-demand application launcher drawer that discovers Freedesktop `.desktop` applications, supports real-time search, renders a scrollable icon grid, and supports full keyboard navigation (`arrows`, `Tab`, `Enter`, `Backspace`, `Ctrl+W`, `Ctrl+U`, `Esc`).
 
-It pairs naturally with a `dock` `item "button"` trigger (`action "toggle-widget" "app-drawer"`) or compositor keybinds (`way-edges toggle app-drawer`).
+It pairs naturally with a `dock` `item "button"` trigger (`action "toggle" "app-drawer"`) or compositor keybinds (`way-edges toggle app-drawer`).
 
 ```kdl
 app-menu {

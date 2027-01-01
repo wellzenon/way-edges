@@ -1,0 +1,2880 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Root",
+  "type": "object",
+  "properties": {
+    "widgets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/WidgetConf"
+      }
+    }
+  },
+  "required": [
+    "widgets"
+  ],
+  "$defs": {
+    "Align": {
+      "type": "string",
+      "enum": [
+        "top-left",
+        "top-center",
+        "top-right",
+        "center-left",
+        "center-center",
+        "center-right",
+        "bottom-left",
+        "bottom-center",
+        "bottom-right"
+      ]
+    },
+    "AppMenu": {
+      "type": "object",
+      "properties": {
+        "animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 12.0
+        },
+        "border-width": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "cell-height": {
+          "type": "number",
+          "format": "double",
+          "default": 96.0
+        },
+        "cell-width": {
+          "type": "number",
+          "format": "double",
+          "default": 108.0
+        },
+        "clear-search-on-close": {
+          "type": "boolean",
+          "default": true
+        },
+        "close-on-escape": {
+          "type": "boolean",
+          "default": true
+        },
+        "close-on-launch": {
+          "type": "boolean",
+          "default": true
+        },
+        "close-on-unfocus": {
+          "type": "boolean",
+          "default": false
+        },
+        "color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "columns": {
+          "type": "integer",
+          "format": "uint",
+          "default": 5,
+          "minimum": 0
+        },
+        "edge": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "extra-trigger-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "fg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "font-family": {
+          "type": "string",
+          "default": "monospace",
+          "enum": [
+            "serif",
+            "sans-serif",
+            "cursive",
+            "fantasy",
+            "monospace"
+          ]
+        },
+        "font-size": {
+          "type": "integer",
+          "format": "int32",
+          "default": 13
+        },
+        "gap": {
+          "type": "number",
+          "format": "double",
+          "default": 12.0
+        },
+        "icon-fallback": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "icon-size": {
+          "type": "number",
+          "format": "double",
+          "default": 48.0
+        },
+        "icon-theme": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "ignore-exclusive": {
+          "type": "boolean",
+          "default": false
+        },
+        "item-bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "item-border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "item-border-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 8.0
+        },
+        "item-border-width": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "item-gap": {
+          "type": "number",
+          "format": "double",
+          "default": 8.0
+        },
+        "item-hover-bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "item-selected-bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "item-selected-border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "keyboard-interactivity": {
+          "$ref": "#/$defs/KeyboardMode"
+        },
+        "layer": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "background",
+            "overlay"
+          ]
+        },
+        "margins": {
+          "$ref": "#/$defs/NumMargins"
+        },
+        "monitor": {
+          "$ref": "#/$defs/MonitorSpecifier"
+        },
+        "namespace": {
+          "type": "string",
+          "default": ""
+        },
+        "offset": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "pin-key": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 274,
+          "minimum": 0
+        },
+        "pin-on-startup": {
+          "type": "boolean",
+          "default": false
+        },
+        "pin-with-key": {
+          "type": "boolean",
+          "default": false
+        },
+        "pinnable": {
+          "type": "boolean",
+          "default": false
+        },
+        "position": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "preview-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "scroll-step": {
+          "type": "number",
+          "format": "double",
+          "default": 48.0
+        },
+        "scrollbar-bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "scrollbar-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "scrollbar-width": {
+          "type": "number",
+          "format": "double",
+          "default": 6.0
+        },
+        "search": {
+          "$ref": "#/$defs/SearchBarConfig"
+        },
+        "selected-fg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "terminal": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
+          "minimum": 0
+        },
+        "trigger-on-hover": {
+          "type": "boolean",
+          "default": true
+        },
+        "visible-rows": {
+          "type": "integer",
+          "format": "uint",
+          "default": 4,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "edge"
+      ]
+    },
+    "BoxedWidget": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WidgetAction"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "active-bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "border-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "border-radius": {
+              "type": "number",
+              "format": "double",
+              "default": 8.0
+            },
+            "border-width": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "close-on-action": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "default": null
+            },
+            "event-map": {
+              "$ref": "#/$defs/KeyEventMap"
+            },
+            "fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "font-size": {
+              "type": "integer",
+              "format": "int32",
+              "default": 14
+            },
+            "gap": {
+              "type": "number",
+              "format": "double",
+              "default": 6.0
+            },
+            "height": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double",
+              "default": null
+            },
+            "hover-animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "hover-bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "hover-border-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "hover-fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "hover-transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 140,
+              "minimum": 0
+            },
+            "icon": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "icon-fallback": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "icon-position": {
+              "$ref": "#/$defs/IconPosition"
+            },
+            "icon-size": {
+              "type": "number",
+              "format": "double",
+              "default": 24.0
+            },
+            "icon-theme": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "margins": {
+              "$ref": "#/$defs/NumMargins"
+            },
+            "type": {
+              "type": "string",
+              "const": "button"
+            },
+            "width": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double",
+              "default": null
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "event-map": {
+              "$ref": "#/$defs/KeyEventMap"
+            },
+            "fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "font-size": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "default": null
+            },
+            "prefix": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": "{float:2,100}"
+            },
+            "prefix-hide": {
+              "type": "boolean",
+              "default": false
+            },
+            "preset": {
+              "$ref": "#/$defs/RingPreset"
+            },
+            "radius": {
+              "type": "integer",
+              "format": "int32",
+              "default": 13
+            },
+            "ring-width": {
+              "type": "integer",
+              "format": "int32",
+              "default": 5
+            },
+            "suffix": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": "{float:2,100}"
+            },
+            "suffix-hide": {
+              "type": "boolean",
+              "default": false
+            },
+            "text-transition-ms": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 300,
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "ring"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "preset"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event-map": {
+              "$ref": "#/$defs/KeyEventMap"
+            },
+            "fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "font-size": {
+              "type": "integer",
+              "format": "int32",
+              "default": 24
+            },
+            "preset": {
+              "$ref": "#/$defs/TextPreset"
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "preset"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "grid-align": {
+              "$ref": "#/$defs/Align"
+            },
+            "header-draw-config": {
+              "$ref": "#/$defs/HeaderDrawConfig"
+            },
+            "header-menu-align": {
+              "$ref": "#/$defs/HeaderMenuAlign"
+            },
+            "header-menu-stack": {
+              "$ref": "#/$defs/HeaderMenuStack"
+            },
+            "hover-animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "hover-transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 150,
+              "minimum": 0
+            },
+            "icon-size": {
+              "type": "integer",
+              "format": "int32",
+              "default": 20
+            },
+            "icon-theme": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "menu-draw-config": {
+              "$ref": "#/$defs/MenuDrawConfig"
+            },
+            "transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 250,
+              "minimum": 0
+            },
+            "tray-gap": {
+              "type": "integer",
+              "format": "int32",
+              "default": 2
+            },
+            "type": {
+              "type": "string",
+              "const": "tray"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "BoxedWidgetConfig": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "array",
+          "default": [
+            -1,
+            -1
+          ],
+          "items": {
+            "type": "integer",
+            "format": "int"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WidgetAction"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "active-bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "border-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "border-radius": {
+              "type": "number",
+              "format": "double",
+              "default": 8.0
+            },
+            "border-width": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "close-on-action": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "default": null
+            },
+            "event-map": {
+              "$ref": "#/$defs/KeyEventMap"
+            },
+            "fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "font-size": {
+              "type": "integer",
+              "format": "int32",
+              "default": 14
+            },
+            "gap": {
+              "type": "number",
+              "format": "double",
+              "default": 6.0
+            },
+            "height": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double",
+              "default": null
+            },
+            "hover-animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "hover-bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "hover-border-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "hover-fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "hover-transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 140,
+              "minimum": 0
+            },
+            "icon": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "icon-fallback": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "icon-position": {
+              "$ref": "#/$defs/IconPosition"
+            },
+            "icon-size": {
+              "type": "number",
+              "format": "double",
+              "default": 24.0
+            },
+            "icon-theme": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "margins": {
+              "$ref": "#/$defs/NumMargins"
+            },
+            "type": {
+              "type": "string",
+              "const": "button"
+            },
+            "width": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double",
+              "default": null
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "event-map": {
+              "$ref": "#/$defs/KeyEventMap"
+            },
+            "fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "font-size": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "default": null
+            },
+            "prefix": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": "{float:2,100}"
+            },
+            "prefix-hide": {
+              "type": "boolean",
+              "default": false
+            },
+            "preset": {
+              "$ref": "#/$defs/RingPreset"
+            },
+            "radius": {
+              "type": "integer",
+              "format": "int32",
+              "default": 13
+            },
+            "ring-width": {
+              "type": "integer",
+              "format": "int32",
+              "default": 5
+            },
+            "suffix": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": "{float:2,100}"
+            },
+            "suffix-hide": {
+              "type": "boolean",
+              "default": false
+            },
+            "text-transition-ms": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 300,
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "ring"
+            }
+          },
+          "required": [
+            "type",
+            "preset"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event-map": {
+              "$ref": "#/$defs/KeyEventMap"
+            },
+            "fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "font-size": {
+              "type": "integer",
+              "format": "int32",
+              "default": 24
+            },
+            "preset": {
+              "$ref": "#/$defs/TextPreset"
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            }
+          },
+          "required": [
+            "type",
+            "preset"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "grid-align": {
+              "$ref": "#/$defs/Align"
+            },
+            "header-draw-config": {
+              "$ref": "#/$defs/HeaderDrawConfig"
+            },
+            "header-menu-align": {
+              "$ref": "#/$defs/HeaderMenuAlign"
+            },
+            "header-menu-stack": {
+              "$ref": "#/$defs/HeaderMenuStack"
+            },
+            "hover-animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "hover-transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 150,
+              "minimum": 0
+            },
+            "icon-size": {
+              "type": "integer",
+              "format": "int32",
+              "default": 20
+            },
+            "icon-theme": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "menu-draw-config": {
+              "$ref": "#/$defs/MenuDrawConfig"
+            },
+            "transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 250,
+              "minimum": 0
+            },
+            "tray-gap": {
+              "type": "integer",
+              "format": "int32",
+              "default": 2
+            },
+            "type": {
+              "type": "string",
+              "const": "tray"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Btn": {
+      "type": "object",
+      "properties": {
+        "animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-width": {
+          "type": "integer",
+          "format": "int32",
+          "default": 3
+        },
+        "close-on-escape": {
+          "type": "boolean",
+          "default": true
+        },
+        "close-on-unfocus": {
+          "type": "boolean",
+          "default": false
+        },
+        "color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "edge": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "event-map": {
+          "$ref": "#/$defs/KeyEventMap"
+        },
+        "extra-trigger-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "ignore-exclusive": {
+          "type": "boolean",
+          "default": false
+        },
+        "keyboard-interactivity": {
+          "$ref": "#/$defs/KeyboardMode"
+        },
+        "layer": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "background",
+            "overlay"
+          ]
+        },
+        "length": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "margins": {
+          "$ref": "#/$defs/Margins"
+        },
+        "monitor": {
+          "$ref": "#/$defs/MonitorSpecifier"
+        },
+        "namespace": {
+          "type": "string",
+          "default": ""
+        },
+        "offset": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "pin-key": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 274,
+          "minimum": 0
+        },
+        "pin-on-startup": {
+          "type": "boolean",
+          "default": false
+        },
+        "pin-with-key": {
+          "type": "boolean",
+          "default": false
+        },
+        "pinnable": {
+          "type": "boolean",
+          "default": false
+        },
+        "position": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "preview-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "thickness": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
+          "minimum": 0
+        },
+        "trigger-on-hover": {
+          "type": "boolean",
+          "default": true
+        },
+        "type": {
+          "const": "btn"
+        }
+      },
+      "required": [
+        "edge",
+        "thickness",
+        "length"
+      ]
+    },
+    "Curve": {
+      "type": "string",
+      "enum": [
+        "Linear",
+        "EaseQuad",
+        "EaseCubic",
+        "EaseExpo"
+      ]
+    },
+    "Dock": {
+      "type": "object",
+      "properties": {
+        "animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 10.0
+        },
+        "border-width": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "close-on-escape": {
+          "type": "boolean",
+          "default": true
+        },
+        "close-on-unfocus": {
+          "type": "boolean",
+          "default": false
+        },
+        "color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "edge": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "extra-trigger-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "focus-animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "focus-transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 260,
+          "minimum": 0
+        },
+        "grid-align": {
+          "$ref": "#/$defs/Align"
+        },
+        "hover-animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "hover-transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 160,
+          "minimum": 0
+        },
+        "ignore-exclusive": {
+          "type": "boolean",
+          "default": false
+        },
+        "keyboard-interactivity": {
+          "$ref": "#/$defs/KeyboardMode"
+        },
+        "layer": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "background",
+            "overlay"
+          ]
+        },
+        "margins": {
+          "$ref": "#/$defs/NumMargins"
+        },
+        "monitor": {
+          "$ref": "#/$defs/MonitorSpecifier"
+        },
+        "namespace": {
+          "type": "string",
+          "default": ""
+        },
+        "offset": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "pin-key": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 274,
+          "minimum": 0
+        },
+        "pin-on-startup": {
+          "type": "boolean",
+          "default": false
+        },
+        "pin-with-key": {
+          "type": "boolean",
+          "default": false
+        },
+        "pinnable": {
+          "type": "boolean",
+          "default": false
+        },
+        "pop-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 1500,
+          "minimum": 0
+        },
+        "pop-on-focus-change": {
+          "type": "boolean",
+          "default": true
+        },
+        "position": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "preview-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
+          "minimum": 0
+        },
+        "trigger-on-hover": {
+          "type": "boolean",
+          "default": true
+        },
+        "widgets-end": {
+          "$ref": "#/$defs/DockWidgetSection"
+        },
+        "widgets-start": {
+          "$ref": "#/$defs/DockWidgetSection"
+        },
+        "windows": {
+          "$ref": "#/$defs/Windows"
+        },
+        "workspaces": {
+          "$ref": "#/$defs/Workspaces"
+        }
+      },
+      "required": [
+        "edge"
+      ]
+    },
+    "DockWidgetSection": {
+      "type": "object",
+      "properties": {
+        "align": {
+          "$ref": "#/$defs/Align"
+        },
+        "gap": {
+          "type": "number",
+          "format": "double",
+          "default": 8.0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BoxedWidget"
+          }
+        },
+        "margins": {
+          "$ref": "#/$defs/NumMargins"
+        },
+        "separator-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "separator-margin": {
+          "type": "number",
+          "format": "double",
+          "default": 6.0
+        },
+        "separator-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "separator-width": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "HeaderDrawConfig": {
+      "type": "object",
+      "properties": {
+        "font-pixel-height": {
+          "type": "integer",
+          "format": "int32",
+          "default": 20
+        },
+        "text-color": {
+          "type": "string",
+          "default": "#00000000"
+        }
+      },
+      "additionalProperties": false
+    },
+    "HeaderMenuAlign": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right"
+      ]
+    },
+    "HeaderMenuStack": {
+      "type": "string",
+      "enum": [
+        "header-top",
+        "menu-top"
+      ]
+    },
+    "IconPosition": {
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom",
+        "left",
+        "right"
+      ]
+    },
+    "KeyEventMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^(mouse-left|mouse-right|mouse-middle|mouse-side|mouse-extra|mouse-forward|mouse-back)$": {
+          "type": "string"
+        },
+        "^\\d+$": {
+          "type": "string"
+        }
+      }
+    },
+    "KeyboardMode": {
+      "type": "string",
+      "enum": [
+        "none",
+        "on-demand",
+        "exclusive"
+      ]
+    },
+    "Margins": {
+      "type": "object",
+      "properties": {
+        "bottom": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "left": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "right": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "top": {
+          "$ref": "#/$defs/NumOrRelative"
+        }
+      }
+    },
+    "MenuDrawConfig": {
+      "type": "object",
+      "properties": {
+        "border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "font-pixel-height": {
+          "type": "integer",
+          "format": "int32",
+          "default": 22
+        },
+        "icon-size": {
+          "type": "integer",
+          "format": "int32",
+          "default": 20
+        },
+        "margin": {
+          "$ref": "#/$defs/NumMargins"
+        },
+        "marker-color": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": "#00000000"
+        },
+        "marker-size": {
+          "type": "integer",
+          "format": "int32",
+          "default": 20
+        },
+        "separator-height": {
+          "type": "integer",
+          "format": "int32",
+          "default": 5
+        },
+        "text-color": {
+          "type": "string",
+          "default": "#00000000"
+        }
+      },
+      "additionalProperties": false
+    },
+    "MonitorSpecifier": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "enum": [
+            "*"
+          ]
+        },
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number"
+            ]
+          }
+        }
+      ]
+    },
+    "NiriConf": {
+      "type": "object",
+      "properties": {
+        "preserve-empty": {
+          "type": "boolean",
+          "default": false
+        },
+        "type": {
+          "const": "niri"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NumMargins": {
+      "type": "object",
+      "properties": {
+        "bottom": {
+          "type": "integer",
+          "format": "int32",
+          "default": 0
+        },
+        "left": {
+          "type": "integer",
+          "format": "int32",
+          "default": 0
+        },
+        "right": {
+          "type": "integer",
+          "format": "int32",
+          "default": 0
+        },
+        "top": {
+          "type": "integer",
+          "format": "int32",
+          "default": 0
+        }
+      }
+    },
+    "NumOrRelative": {
+      "type": [
+        "number",
+        "string"
+      ],
+      "anyOf": [
+        {
+          "description": "absolute number",
+          "type": "number"
+        },
+        {
+          "description": "relative number",
+          "type": "string",
+          "pattern": "^(\\d+(\\.\\d+)?)%\\s*(.*)$"
+        }
+      ]
+    },
+    "Outlook": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "window"
+            }
+          },
+          "$ref": "#/$defs/OutlookWindowConfig",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "board"
+            }
+          },
+          "$ref": "#/$defs/OutlookBoardConfig",
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "OutlookBoardConfig": {
+      "type": "object",
+      "properties": {
+        "border-radius": {
+          "type": "integer",
+          "format": "int32",
+          "default": 5
+        },
+        "color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "margins": {
+          "$ref": "#/$defs/NumMargins"
+        }
+      }
+    },
+    "OutlookWindowConfig": {
+      "type": "object",
+      "properties": {
+        "border-radius": {
+          "type": "integer",
+          "format": "int32",
+          "default": 5
+        },
+        "border-width": {
+          "type": "integer",
+          "format": "int32",
+          "default": 15
+        },
+        "color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "margins": {
+          "$ref": "#/$defs/NumMargins"
+        }
+      }
+    },
+    "Preset": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "mute-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "mute-text-color": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": "#00000000"
+            },
+            "type": {
+              "type": "string",
+              "const": "speaker"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "mute-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "mute-text-color": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": "#00000000"
+            },
+            "type": {
+              "type": "string",
+              "const": "microphone"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "backlight"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event-map": {
+              "$ref": "#/$defs/KeyEventMap"
+            },
+            "on-change-command": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": "{float:2,100}"
+            },
+            "type": {
+              "type": "string",
+              "const": "custom"
+            },
+            "update-command": {
+              "type": "string",
+              "default": ""
+            },
+            "update-interval": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "RingPreset": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "ram"
+            },
+            "update-interval": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 1000,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "swap"
+            },
+            "update-interval": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 1000,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "core": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "default": null,
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "cpu"
+            },
+            "update-interval": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 1000,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "battery"
+            },
+            "update-interval": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 1000,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "partition": {
+              "type": "string",
+              "default": "/"
+            },
+            "type": {
+              "type": "string",
+              "const": "disk"
+            },
+            "update-interval": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 1000,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "cmd": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "custom"
+            },
+            "update-interval": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 1000,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "cmd"
+          ]
+        }
+      ]
+    },
+    "SearchBarConfig": {
+      "type": "object",
+      "properties": {
+        "bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 8.0
+        },
+        "border-width": {
+          "type": "number",
+          "format": "double",
+          "default": 1.5
+        },
+        "cursor-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "fg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "focus-border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "font-family": {
+          "type": "string",
+          "default": "monospace",
+          "enum": [
+            "serif",
+            "sans-serif",
+            "cursive",
+            "fantasy",
+            "monospace"
+          ]
+        },
+        "font-size": {
+          "type": "integer",
+          "format": "int32",
+          "default": 16
+        },
+        "height": {
+          "type": "number",
+          "format": "double",
+          "default": 40.0
+        },
+        "placeholder": {
+          "type": "string",
+          "default": "Search applications..."
+        },
+        "placeholder-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "position": {
+          "$ref": "#/$defs/SearchPosition"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SearchPosition": {
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom"
+      ]
+    },
+    "ShowTitles": {
+      "type": "string",
+      "enum": [
+        "always",
+        "focused",
+        "never",
+        "only"
+      ]
+    },
+    "Slide": {
+      "type": "object",
+      "properties": {
+        "animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "bg-text-color": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": "#00000000"
+        },
+        "border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-width": {
+          "type": "integer",
+          "format": "int32",
+          "default": 3
+        },
+        "close-on-escape": {
+          "type": "boolean",
+          "default": true
+        },
+        "close-on-unfocus": {
+          "type": "boolean",
+          "default": false
+        },
+        "edge": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "extra-trigger-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "fg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "fg-text-color": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": "#00000000"
+        },
+        "ignore-exclusive": {
+          "type": "boolean",
+          "default": false
+        },
+        "keyboard-interactivity": {
+          "$ref": "#/$defs/KeyboardMode"
+        },
+        "layer": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "background",
+            "overlay"
+          ]
+        },
+        "length": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "margins": {
+          "$ref": "#/$defs/Margins"
+        },
+        "monitor": {
+          "$ref": "#/$defs/MonitorSpecifier"
+        },
+        "namespace": {
+          "type": "string",
+          "default": ""
+        },
+        "obtuse-angle": {
+          "type": "number",
+          "format": "double",
+          "default": 120.0
+        },
+        "offset": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "pin-key": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 274,
+          "minimum": 0
+        },
+        "pin-on-startup": {
+          "type": "boolean",
+          "default": false
+        },
+        "pin-with-key": {
+          "type": "boolean",
+          "default": false
+        },
+        "pinnable": {
+          "type": "boolean",
+          "default": false
+        },
+        "position": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "preset": {
+          "$ref": "#/$defs/Preset"
+        },
+        "preview-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "radius": {
+          "type": "number",
+          "format": "double",
+          "default": 20.0
+        },
+        "redraw-only-on-internal-update": {
+          "type": "boolean",
+          "default": false
+        },
+        "scroll-unit": {
+          "type": "number",
+          "format": "double",
+          "default": 0.005
+        },
+        "thickness": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
+          "minimum": 0
+        },
+        "trigger-on-hover": {
+          "type": "boolean",
+          "default": true
+        },
+        "type": {
+          "const": "slider"
+        }
+      },
+      "required": [
+        "edge",
+        "thickness",
+        "length"
+      ]
+    },
+    "TextPreset": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "format": {
+              "type": "string",
+              "default": "%Y-%m-%d %H:%M:%S"
+            },
+            "time-zone": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "time"
+            },
+            "update-interval": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 1000,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "cmd": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "custom"
+            },
+            "update-interval": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 1000,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "cmd"
+          ]
+        }
+      ]
+    },
+    "WidgetAction": {
+      "oneOf": [
+        {
+          "description": "Shell command or internal action prefix (way-edges:toggle:<ns>, way-edges:open:<ns>, way-edges:close:<ns>, way-edges:toggle-pin:<ns>)",
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "exec",
+                "toggle",
+                "open",
+                "close",
+                "toggle-pin"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "target"
+          ]
+        }
+      ]
+    },
+    "WidgetConf": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "btn"
+            }
+          },
+          "$ref": "#/$defs/Btn",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "slider"
+            }
+          },
+          "$ref": "#/$defs/Slide",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "workspace"
+            }
+          },
+          "$ref": "#/$defs/Workspace",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "wrap-box"
+            }
+          },
+          "$ref": "#/$defs/WrapBox",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "dock"
+            }
+          },
+          "$ref": "#/$defs/Dock",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "app-menu"
+            }
+          },
+          "$ref": "#/$defs/AppMenu",
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "Windows": {
+      "type": "object",
+      "properties": {
+        "active-bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "active-border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "active-fg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "active-icon-opacity": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 5.0
+        },
+        "border-width": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "fg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "font-family": {
+          "type": "string",
+          "default": "monospace",
+          "enum": [
+            "serif",
+            "sans-serif",
+            "cursive",
+            "fantasy",
+            "monospace"
+          ]
+        },
+        "font-size": {
+          "type": "integer",
+          "format": "int32",
+          "default": 16
+        },
+        "gap": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "hover-bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "icon-fallback": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "icon-opacity": {
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "icon-size": {
+          "type": "number",
+          "format": "double",
+          "default": 32.0
+        },
+        "icon-theme": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "line-height": {
+          "type": "number",
+          "format": "double",
+          "default": 1.4
+        },
+        "margins": {
+          "$ref": "#/$defs/NumMargins"
+        },
+        "separator-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "separator-margin": {
+          "type": "number",
+          "format": "double",
+          "default": 6.0
+        },
+        "separator-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "separator-width": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "show-titles": {
+          "$ref": "#/$defs/ShowTitles"
+        },
+        "title-width": {
+          "type": "number",
+          "format": "double",
+          "default": 60.0
+        },
+        "wrap-titles": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "Workspace": {
+      "type": "object",
+      "properties": {
+        "active-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "active-increase": {
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "border-radius": {
+          "type": "integer",
+          "format": "int32",
+          "default": 5
+        },
+        "border-width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32",
+          "default": null
+        },
+        "close-on-escape": {
+          "type": "boolean",
+          "default": true
+        },
+        "close-on-unfocus": {
+          "type": "boolean",
+          "default": false
+        },
+        "default-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "edge": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "extra-trigger-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "focus-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "focused-only": {
+          "type": "boolean",
+          "default": false
+        },
+        "gap": {
+          "type": "integer",
+          "format": "int32",
+          "default": 5
+        },
+        "hover-color": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": "#00000000"
+        },
+        "ignore-exclusive": {
+          "type": "boolean",
+          "default": false
+        },
+        "invert-direction": {
+          "type": "boolean",
+          "default": false
+        },
+        "keyboard-interactivity": {
+          "$ref": "#/$defs/KeyboardMode"
+        },
+        "layer": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "background",
+            "overlay"
+          ]
+        },
+        "length": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "margins": {
+          "$ref": "#/$defs/Margins"
+        },
+        "monitor": {
+          "$ref": "#/$defs/MonitorSpecifier"
+        },
+        "namespace": {
+          "type": "string",
+          "default": ""
+        },
+        "offset": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "output-name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "pin-key": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 274,
+          "minimum": 0
+        },
+        "pin-on-startup": {
+          "type": "boolean",
+          "default": false
+        },
+        "pin-with-key": {
+          "type": "boolean",
+          "default": false
+        },
+        "pinnable": {
+          "type": "boolean",
+          "default": false
+        },
+        "pop-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 1000,
+          "minimum": 0
+        },
+        "position": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "preset": {
+          "$ref": "#/$defs/WorkspacePreset"
+        },
+        "preview-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "thickness": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
+          "minimum": 0
+        },
+        "trigger-on-hover": {
+          "type": "boolean",
+          "default": true
+        },
+        "type": {
+          "const": "workspace"
+        },
+        "workspace-animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "workspace-transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "edge",
+        "thickness",
+        "length",
+        "preset"
+      ]
+    },
+    "WorkspacePreset": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "hyprland",
+            "niri"
+          ]
+        },
+        {
+          "type": "object",
+          "$ref": "#/$defs/NiriConf"
+        }
+      ]
+    },
+    "Workspaces": {
+      "type": "object",
+      "properties": {
+        "active-bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "active-border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "active-fg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 10.0
+        },
+        "border-width": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "fg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "font-family": {
+          "type": "string",
+          "default": "monospace",
+          "enum": [
+            "serif",
+            "sans-serif",
+            "cursive",
+            "fantasy",
+            "monospace"
+          ]
+        },
+        "font-size": {
+          "type": "integer",
+          "format": "int32",
+          "default": 26
+        },
+        "gap": {
+          "type": "number",
+          "format": "double",
+          "default": 20.0
+        },
+        "margins": {
+          "$ref": "#/$defs/NumMargins"
+        },
+        "rail-width": {
+          "type": "number",
+          "format": "double",
+          "default": 3.0
+        },
+        "separator-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "separator-margin": {
+          "type": "number",
+          "format": "double",
+          "default": 6.0
+        },
+        "separator-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "separator-width": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "show-titles": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "WrapBox": {
+      "type": "object",
+      "properties": {
+        "align": {
+          "$ref": "#/$defs/Align"
+        },
+        "animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "close-on-action": {
+          "type": "boolean",
+          "default": false
+        },
+        "close-on-escape": {
+          "type": "boolean",
+          "default": true
+        },
+        "close-on-unfocus": {
+          "type": "boolean",
+          "default": false
+        },
+        "edge": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "extra-trigger-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "gap": {
+          "type": "number",
+          "format": "double",
+          "default": 10.0
+        },
+        "ignore-exclusive": {
+          "type": "boolean",
+          "default": false
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BoxedWidgetConfig"
+          }
+        },
+        "keyboard-interactivity": {
+          "$ref": "#/$defs/KeyboardMode"
+        },
+        "layer": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "background",
+            "overlay"
+          ]
+        },
+        "margins": {
+          "$ref": "#/$defs/Margins"
+        },
+        "monitor": {
+          "$ref": "#/$defs/MonitorSpecifier"
+        },
+        "namespace": {
+          "type": "string",
+          "default": ""
+        },
+        "offset": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "outlook": {
+          "$ref": "#/$defs/Outlook"
+        },
+        "pin-key": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 274,
+          "minimum": 0
+        },
+        "pin-on-startup": {
+          "type": "boolean",
+          "default": false
+        },
+        "pin-with-key": {
+          "type": "boolean",
+          "default": false
+        },
+        "pinnable": {
+          "type": "boolean",
+          "default": false
+        },
+        "position": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "preview-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
+          "minimum": 0
+        },
+        "trigger-on-hover": {
+          "type": "boolean",
+          "default": true
+        },
+        "type": {
+          "const": "wrap-box"
+        }
+      },
+      "required": [
+        "edge"
+      ]
+    }
+  }
+}

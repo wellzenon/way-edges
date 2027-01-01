@@ -256,4 +256,38 @@ mod tests {
             ToggleDirection::Backward
         );
     }
+
+    #[test]
+    fn drawer_and_external_hold_lifecycle() {
+        let animation =
+            ToggleAnimation::new(Duration::from_millis(200), Curve::EaseCubic).make_rc();
+        let mut state = WindowPopState::new(animation, false, false, 274, false);
+
+        assert!(!state.is_drawer_open());
+        assert!(state.open_drawer());
+        assert!(!state.open_drawer());
+        assert!(state.is_drawer_open());
+        assert_eq!(
+            state.pop_animation.borrow().direction,
+            ToggleDirection::Forward
+        );
+
+        // External hold keeps widget open even after close_drawer.
+        state.hold_external();
+        assert!(state.close_drawer(false));
+        assert!(!state.is_drawer_open());
+        assert!(state.is_held_open());
+        assert_eq!(
+            state.pop_animation.borrow().direction,
+            ToggleDirection::Forward
+        );
+
+        // Releasing the external hold hides immediately when hide_delay == 0.
+        assert!(state.release_external(false).is_none());
+        assert!(!state.is_held_open());
+        assert_eq!(
+            state.pop_animation.borrow().direction,
+            ToggleDirection::Backward
+        );
+    }
 }

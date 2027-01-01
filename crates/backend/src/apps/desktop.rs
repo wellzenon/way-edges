@@ -1,43 +1,25 @@
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::desktop::{list_desktop_files, parse_raw_desktop};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppEntry {
-    pub id: String,
+    pub id: Box<str>,
     pub desktop_path: PathBuf,
-    pub name: String,
-    pub generic_name: Option<String>,
-    pub comment: Option<String>,
-    pub keywords: Vec<String>,
-    pub icon: Option<String>,
-    pub exec: String,
+    pub name: Box<str>,
+    pub icon: Option<Box<str>>,
+    /// Pre-computed icon lookup key (`icon` if present, otherwise `id` without `.desktop`),
+    /// shared as `Arc<str>` for zero-allocation indexing in frontend caches.
+    pub icon_key: Arc<str>,
+    pub exec: Box<str>,
     pub working_dir: Option<PathBuf>,
     pub terminal: bool,
-    pub startup_wm_class: Option<String>,
-    pub name_lower: String,
-    pub generic_lower: String,
-    pub comment_lower: String,
-    pub keywords_lower: Vec<String>,
-    pub exec_lower: String,
-    pub id_lower: String,
-}
-
-#[derive(Debug, Default)]
-struct RawDesktopEntry {
-    entry_type: Option<String>,
-    name: Option<String>,
-    localized_names: HashMap<String, String>,
-    generic_name: Option<String>,
-    comment: Option<String>,
-    keywords: Vec<String>,
-    icon: Option<String>,
-    exec: Option<String>,
-    try_exec: Option<String>,
-    path: Option<String>,
-    terminal: bool,
-    hidden: bool,
-    no_display: bool,
-    startup_wm_class: Option<String>,
+    pub name_lower: Box<str>,
+    /// Consolidated lowercase search text for `GenericName` and `Keywords`.
+    pub keywords_blob: Box<str>,
+    /// Consolidated lowercase search text for `Exec`, `id`, and `Comment`.
+    pub meta_blob: Box<str>,
 }
 
 fn current_locales() -> Vec<String> {
@@ -61,61 +43,6 @@ fn current_locales() -> Vec<String> {
         }
     }
     locales
-}
-
-fn parse_bool(val: &str) -> bool {
-    val.eq_ignore_ascii_case("true") || val == "1"
-}
-
-fn parse_raw_desktop(content: &str) -> Option<RawDesktopEntry> {
-    let mut lines = content.lines().map(str::trim);
-    lines.find(|line| *line == "[Desktop Entry]")?;
-
-    let mut raw = RawDesktopEntry::default();
-    for line in lines.take_while(|line| !line.starts_with('[')) {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let key = key.trim();
-        let value = value.trim();
-        if value.is_empty() {
-            continue;
-        }
-
-        if let Some(locale) = key.strip_prefix("Name[").and_then(|s| s.strip_suffix(']')) {
-            raw.localized_names
-                .insert(locale.to_string(), value.to_string());
-            continue;
-        }
-
-        match key {
-            "Type" => raw.entry_type = Some(value.to_string()),
-            "Name" => raw.name = Some(value.to_string()),
-            "GenericName" => raw.generic_name = Some(value.to_string()),
-            "Comment" => raw.comment = Some(value.to_string()),
-            "Keywords" => {
-                raw.keywords = value
-                    .split(';')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned)
-                    .collect();
-            }
-            "Icon" => raw.icon = Some(value.to_string()),
-            "Exec" => raw.exec = Some(value.to_string()),
-            "TryExec" => raw.try_exec = Some(value.to_string()),
-            "Path" => raw.path = Some(value.to_string()),
-            "Terminal" => raw.terminal = parse_bool(value),
-            "Hidden" => raw.hidden = parse_bool(value),
-            "NoDisplay" => raw.no_display = parse_bool(value),
-            "StartupWMClass" => raw.startup_wm_class = Some(value.to_string()),
-            _ => {}
-        }
-    }
-    Some(raw)
 }
 
 fn try_exec_available(try_exec: &str) -> bool {
@@ -154,88 +81,58 @@ pub fn parse_desktop_entry(
         .cloned()
         .or(raw.name)?;
 
-    let name_lower = name.to_lowercase();
-    let generic_lower = raw
-        .generic_name
-        .as_deref()
-        .unwrap_or_default()
-        .to_lowercase();
-    let comment_lower = raw.comment.as_deref().unwrap_or_default().to_lowercase();
-    let keywords_lower = raw.keywords.iter().map(|k| k.to_lowercase()).collect();
-    let exec_lower = exec.to_lowercase();
-    let id_lower = id.to_lowercase();
+    let name_lower = name.to_lowercase().into_boxed_str();
+
+    let mut keywords_blob = String::new();
+    if let Some(generic) = raw.generic_name.as_deref() {
+        keywords_blob.push_str(&generic.to_lowercase());
+    }
+    for kw in &raw.keywords {
+        if !keywords_blob.is_empty() {
+            keywords_blob.push('\0');
+        }
+        keywords_blob.push_str(&kw.to_lowercase());
+    }
+
+    let mut meta_blob = String::new();
+    meta_blob.push_str(&exec.to_lowercase());
+    meta_blob.push('\0');
+    meta_blob.push_str(&id.to_lowercase());
+    if let Some(comment) = raw.comment.as_deref() {
+        meta_blob.push('\0');
+        meta_blob.push_str(&comment.to_lowercase());
+    }
+
+    let icon_key: Arc<str> = match raw.icon.as_deref() {
+        Some(icon) => Arc::from(icon),
+        None => Arc::from(id.trim_end_matches(".desktop")),
+    };
 
     Some(AppEntry {
-        id,
+        id: id.into_boxed_str(),
         desktop_path,
-        name,
-        generic_name: raw.generic_name,
-        comment: raw.comment,
-        keywords: raw.keywords,
-        icon: raw.icon,
-        exec,
+        name: name.into_boxed_str(),
+        icon: raw.icon.map(String::into_boxed_str),
+        icon_key,
+        exec: exec.into_boxed_str(),
         working_dir: raw.path.map(PathBuf::from),
         terminal: raw.terminal,
-        startup_wm_class: raw.startup_wm_class,
         name_lower,
-        generic_lower,
-        comment_lower,
-        keywords_lower,
-        exec_lower,
-        id_lower,
+        keywords_blob: keywords_blob.into_boxed_str(),
+        meta_blob: meta_blob.into_boxed_str(),
     })
-}
-
-pub fn application_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    let xdg_dirs = xdg::BaseDirectories::new();
-    if let Some(data_home) = xdg_dirs.get_data_home() {
-        dirs.push(data_home.join("applications"));
-    }
-    for dir in xdg_dirs.get_data_dirs() {
-        let app_dir = dir.join("applications");
-        if !dirs.contains(&app_dir) {
-            dirs.push(app_dir);
-        }
-    }
-    dirs
 }
 
 pub fn scan_applications() -> Vec<AppEntry> {
     let locales = current_locales();
-    let mut seen_ids = HashSet::new();
     let mut apps = Vec::new();
 
-    for base_dir in application_dirs() {
-        if !base_dir.is_dir() {
+    for (id, path) in list_desktop_files() {
+        let Ok(content) = std::fs::read_to_string(&path) else {
             continue;
-        }
-        for entry in walkdir::WalkDir::new(&base_dir)
-            .follow_links(true)
-            .into_iter()
-            .filter_map(Result::ok)
-        {
-            let path = entry.path();
-            if !path.is_file() || path.extension().is_none_or(|ext| ext != "desktop") {
-                continue;
-            }
-            let Ok(rel) = path.strip_prefix(&base_dir) else {
-                continue;
-            };
-            let id = rel
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("-");
-            if !seen_ids.insert(id.clone()) {
-                continue;
-            }
-            let Ok(content) = std::fs::read_to_string(path) else {
-                continue;
-            };
-            if let Some(app) = parse_desktop_entry(id, path.to_path_buf(), &content, &locales) {
-                apps.push(app);
-            }
+        };
+        if let Some(app) = parse_desktop_entry(id, path, &content, &locales) {
+            apps.push(app);
         }
     }
 
@@ -293,10 +190,10 @@ pub fn expand_exec_args(entry: &AppEntry) -> Vec<String> {
             "%i" => {
                 if let Some(icon) = &entry.icon {
                     out.push("--icon".to_string());
-                    out.push(icon.clone());
+                    out.push(icon.to_string());
                 }
             }
-            "%c" => out.push(entry.name.clone()),
+            "%c" => out.push(entry.name.to_string()),
             "%k" => out.push(entry.desktop_path.to_string_lossy().into_owned()),
             _ => {
                 let mut expanded = String::with_capacity(token.len());
@@ -420,9 +317,11 @@ Exec=/usr/bin/firefox --new-window
             &["pt_BR".into(), "pt".into()],
         )
         .unwrap();
-        assert_eq!(entry.name, "Navegador Firefox");
+        assert_eq!(entry.name.as_ref(), "Navegador Firefox");
         assert_eq!(entry.icon.as_deref(), Some("firefox"));
-        assert_eq!(entry.keywords, vec!["internet", "web", "browser"]);
+        assert_eq!(entry.icon_key.as_ref(), "firefox");
+        assert!(entry.keywords_blob.contains("web browser"));
+        assert!(entry.keywords_blob.contains("internet"));
         assert_eq!(
             expand_exec_args(&entry),
             vec!["/usr/bin/firefox", "--title=Navegador Firefox", "%"]

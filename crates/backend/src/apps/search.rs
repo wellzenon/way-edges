@@ -1,7 +1,7 @@
 use super::desktop::AppEntry;
 
 fn score_term(entry: &AppEntry, term: &str) -> Option<u32> {
-    if entry.name_lower == term {
+    if entry.name_lower.as_ref() == term {
         return Some(1000);
     }
     if entry.name_lower.starts_with(term) {
@@ -17,17 +17,11 @@ fn score_term(entry: &AppEntry, term: &str) -> Option<u32> {
     if entry.name_lower.contains(term) {
         return Some(500);
     }
-    if entry.generic_lower.contains(term) {
-        return Some(350);
-    }
-    if entry.keywords_lower.iter().any(|kw| kw.contains(term)) {
+    if entry.keywords_blob.contains(term) {
         return Some(300);
     }
-    if entry.exec_lower.contains(term) || entry.id_lower.contains(term) {
+    if entry.meta_blob.contains(term) {
         return Some(200);
-    }
-    if entry.comment_lower.contains(term) {
-        return Some(100);
     }
     None
 }
@@ -63,26 +57,27 @@ pub fn filter_and_rank(entries: &[AppEntry], query: &str) -> Vec<usize> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     fn make_app(id: &str, name: &str, keywords: &[&str], exec: &str) -> AppEntry {
+        let keywords_blob = keywords
+            .iter()
+            .map(|s| s.to_lowercase())
+            .collect::<Vec<_>>()
+            .join("\0");
+        let meta_blob = format!("{}\0{}", exec.to_lowercase(), id.to_lowercase());
         AppEntry {
             id: id.into(),
             desktop_path: PathBuf::new(),
             name: name.into(),
-            generic_name: None,
-            comment: None,
-            keywords: keywords.iter().map(|s| (*s).to_string()).collect(),
             icon: None,
+            icon_key: Arc::from(id.trim_end_matches(".desktop")),
             exec: exec.into(),
             working_dir: None,
             terminal: false,
-            startup_wm_class: None,
-            name_lower: name.to_lowercase(),
-            generic_lower: String::new(),
-            comment_lower: String::new(),
-            keywords_lower: keywords.iter().map(|s| s.to_lowercase()).collect(),
-            exec_lower: exec.to_lowercase(),
-            id_lower: id.to_lowercase(),
+            name_lower: name.to_lowercase().into_boxed_str(),
+            keywords_blob: keywords_blob.into_boxed_str(),
+            meta_blob: meta_blob.into_boxed_str(),
         }
     }
 

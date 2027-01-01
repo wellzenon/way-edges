@@ -4,7 +4,7 @@ use backend::icons::{ensure_icon_loaded, shared_icon_cache, IconKey, IconStatus}
 use cairo::ImageSurface;
 use calloop::channel::Sender;
 use config::def::{shared::WidgetAction, widgets::boxed::button::BoxedButtonConfig};
-use cosmic_text::SwashCache;
+use cosmic_text::Buffer;
 use wayland_client::protocol::{wl_output::WlOutput, wl_surface::WlSurface};
 
 use crate::{
@@ -12,8 +12,8 @@ use crate::{
     mouse_state::MouseEvent,
     wayland::app::{dispatch_widget_action, AppAction},
     widgets::{
-        bgra_to_surface,
         boxed::{box_traits::BoxedWidget, BoxTemporaryCtx},
+        render::{bgra_to_surface, shape_text, with_render_context, FrameBuffers},
     },
 };
 
@@ -38,13 +38,21 @@ fn is_glyph_icon(icon: &str) -> bool {
 }
 
 #[derive(Debug)]
+enum IconLoadState {
+    Idle,
+    Pending(IconKey),
+    Ready(ImageSurface),
+    NotFound,
+}
+
+#[derive(Debug)]
 pub struct BoxedButtonCtx {
     config: BoxedButtonConfig,
     hover_transition: ToggleAnimationRc,
-    swash_cache: SwashCache,
-    icon_key: Option<IconKey>,
-    glyph_icon: Option<String>,
-    icon_surface: Option<ImageSurface>,
+    frames: FrameBuffers,
+    icon_state: IconLoadState,
+    glyph_buf: Option<(f64, f64, Buffer)>,
+    label_buf: Option<(f64, f64, Buffer)>,
     hovered: bool,
     pressed: bool,
     last_size: (f64, f64),
@@ -56,23 +64,29 @@ pub struct BoxedButtonCtx {
 
 impl BoxedButtonCtx {
     fn sync_icon(&mut self) {
-        if self.icon_surface.is_some() {
-            return;
-        }
-        let Some(key) = &self.icon_key else {
+        let IconLoadState::Pending(key) = &self.icon_state else {
             return;
         };
         let Ok(cache) = shared_icon_cache().read() else {
             return;
         };
-        if let Some(IconStatus::Ready {
-            pixels,
-            width,
-            height,
-            ..
-        }) = cache.get(key)
-        {
-            self.icon_surface = bgra_to_surface(pixels, *width, *height);
+        match cache.get(key) {
+            Some(IconStatus::Ready {
+                pixels,
+                width,
+                height,
+                ..
+            }) => {
+                if let Some(surf) = bgra_to_surface(pixels, *width, *height) {
+                    self.icon_state = IconLoadState::Ready(surf);
+                } else {
+                    self.icon_state = IconLoadState::NotFound;
+                }
+            }
+            Some(IconStatus::NotFound) => {
+                self.icon_state = IconLoadState::NotFound;
+            }
+            _ => {}
         }
     }
 
@@ -111,21 +125,29 @@ impl BoxedWidget for BoxedButtonCtx {
     fn content(&mut self) -> ImageSurface {
         self.sync_icon();
         let hover_progress = self.hover_transition.borrow().progress_abs();
-        let glyph = if self.icon_surface.is_none() {
-            self.glyph_icon
-                .as_deref()
-                .or(self.config.icon_fallback.as_deref())
+        let icon_surface = match &self.icon_state {
+            IconLoadState::Ready(surf) => Some(surf),
+            _ => None,
+        };
+        let glyph_buf = if icon_surface.is_none() {
+            self.glyph_buf.as_ref()
         } else {
             None
         };
-        let (surf, size) = draw::draw_button(
-            &self.config,
-            self.icon_surface.as_ref(),
-            glyph,
-            hover_progress,
-            self.pressed,
-            &mut self.swash_cache,
-        );
+        let (surf, size) = with_render_context(|fonts, swash, glyphs| {
+            draw::draw_button(
+                &self.config,
+                &mut self.frames,
+                icon_surface,
+                glyph_buf,
+                self.label_buf.as_ref(),
+                hover_progress,
+                self.pressed,
+                fonts,
+                swash,
+                glyphs,
+            )
+        });
         self.last_size = size;
         surf
     }
@@ -186,8 +208,8 @@ pub fn init_widget(
         config.hover_animation_curve,
     );
 
-    let mut icon_key = None;
-    let mut glyph_icon = None;
+    let mut icon_state = IconLoadState::Idle;
+    let mut glyph_text: Option<String> = None;
 
     if let Some(icon) = config
         .icon
@@ -196,21 +218,41 @@ pub fn init_widget(
         .filter(|s| !s.is_empty())
     {
         if is_glyph_icon(icon) {
-            glyph_icon = Some(icon.to_string());
+            glyph_text = Some(icon.to_string());
         } else if config.icon_size > 0.0 {
-            let key = IconKey {
-                app_id: icon.to_string(),
-                size: config.icon_size.round().max(1.0) as u32,
-                theme: config.icon_theme.clone(),
-                fallback: config.icon_fallback.clone(),
-            };
+            let key = IconKey::icon_name(
+                icon.to_string(),
+                config.icon_size.round().max(1.0) as u32,
+                config.icon_theme.clone(),
+                config.icon_fallback.clone(),
+            );
             let ping = box_temp_ctx.make_redraw_ping();
             ensure_icon_loaded(shared_icon_cache(), key.clone(), move |_| {
                 ping.ping();
             });
-            icon_key = Some(key);
+            icon_state = IconLoadState::Pending(key);
+            if let Some(fb) = config
+                .icon_fallback
+                .as_deref()
+                .filter(|s| !s.ends_with(".svg") && !s.ends_with(".png"))
+            {
+                glyph_text = Some(fb.to_string());
+            }
         }
     }
+
+    let (glyph_buf, label_buf) = with_render_context(|fonts, _, _| {
+        let family = config.font_family.as_family();
+        let glyph_buf = glyph_text
+            .as_deref()
+            .map(|g| shape_text(fonts, g, config.icon_size as f32, 1.25, family));
+        let label_buf = config
+            .label
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|text| shape_text(fonts, text, config.font_size as f32, 1.25, family));
+        (glyph_buf, label_buf)
+    });
 
     let action_sender = box_temp_ctx.action_sender();
     let output = box_temp_ctx.output();
@@ -220,10 +262,10 @@ pub fn init_widget(
     BoxedButtonCtx {
         config,
         hover_transition,
-        swash_cache: SwashCache::new(),
-        icon_key,
-        glyph_icon,
-        icon_surface: None,
+        frames: FrameBuffers::default(),
+        icon_state,
+        glyph_buf,
+        label_buf,
         hovered: false,
         pressed: false,
         last_size: (0.0, 0.0),

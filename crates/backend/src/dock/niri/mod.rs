@@ -1,9 +1,6 @@
 /// Niri dock registration, icon cache access, and window actions.
-use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
-
 use super::{DockCB, DockHandler, ID};
-use crate::dock::icons::{IconKey, IconStatus};
+use crate::dock::icons::SharedIconCache;
 use crate::niri::manager::get_manager;
 
 // ==========================================
@@ -34,7 +31,7 @@ pub fn unregister_dock_callback(id: ID) {
 #[derive(Debug)]
 pub struct NiriDockHandler {
     cb_id: ID,
-    pub icon_cache: Arc<RwLock<HashMap<IconKey, IconStatus>>>,
+    pub icon_cache: SharedIconCache,
 }
 
 impl Drop for NiriDockHandler {

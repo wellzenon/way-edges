@@ -1,29 +1,79 @@
-/// Agnostic icon loading and caching module for the Dock widget.
+/// Agnostic icon loading and caching module for Dock, AppMenu, and BoxedButton widgets.
 /// This module handles freedesktop icon lookup, SVG rasterization via `resvg`,
 /// PNG/JPEG decoding via `image`, and RGBA-to-BGRA pixel format conversion
 /// for Cairo compatibility. It is entirely independent of any Window Manager.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, OnceLock, RwLock};
 
+use freedesktop_icons::SizeScheme;
 use image::imageops::FilterType;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{Options, Tree};
 
+use crate::desktop::{list_desktop_files, parse_desktop_icon};
 use crate::runtime::get_backend_runtime_handle;
+
+static DEFAULT_ICON_THEME: LazyLock<Option<String>> = LazyLock::new(linicon_theme::get_icon_theme);
 
 // ==========================================
 // ICON TYPES
 // ==========================================
 
+/// Controls whether `IconKey::app_id` should be resolved via `.desktop` files
+/// before querying the icon theme.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+pub enum IconLookupKind {
+    /// Window `app_id`: look up `<app_id>.desktop` or `StartupWMClass` first.
+    #[default]
+    AppId,
+    /// Already an icon name or file path (from `.desktop` `Icon=` or user config):
+    /// skip `.desktop` resolution completely.
+    IconName,
+}
+
 /// Unique cache key for an application icon.
-/// Composed of the app_id, desired pixel size, icon theme name, and fallback path.
+/// Composed of the app_id/icon name, desired pixel size, icon theme name,
+/// fallback path, and lookup kind.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct IconKey {
     pub app_id: String,
     pub size: u32,
     pub theme: Option<String>,
     pub fallback: Option<String>,
+    pub kind: IconLookupKind,
+}
+
+impl IconKey {
+    pub fn app_id(
+        app_id: String,
+        size: u32,
+        theme: Option<String>,
+        fallback: Option<String>,
+    ) -> Self {
+        Self {
+            app_id,
+            size,
+            theme,
+            fallback,
+            kind: IconLookupKind::AppId,
+        }
+    }
+
+    pub fn icon_name(
+        name: String,
+        size: u32,
+        theme: Option<String>,
+        fallback: Option<String>,
+    ) -> Self {
+        Self {
+            app_id: name,
+            size,
+            theme,
+            fallback,
+            kind: IconLookupKind::IconName,
+        }
+    }
 }
 
 /// Represents the current loading state of an icon in the backend pixel cache.
@@ -42,12 +92,108 @@ pub enum IconStatus {
     NotFound,
 }
 
-pub type SharedIconCache = Arc<RwLock<HashMap<IconKey, IconStatus>>>;
+/// Unified icon cache with pinned keys (for active dock windows) and a bounded
+/// LRU for on-demand icons (app-menu, boxed buttons).
+#[derive(Debug)]
+pub struct IconCache {
+    entries: HashMap<IconKey, IconStatus>,
+    pinned: HashSet<IconKey>,
+    lru: VecDeque<IconKey>,
+    max_unpinned: usize,
+}
 
-/// Returns a process-wide shared icon cache for widgets (`boxed::button`, `app-menu`, etc.).
+impl Default for IconCache {
+    fn default() -> Self {
+        Self::with_max_unpinned(Self::DEFAULT_MAX_UNPINNED)
+    }
+}
+
+impl IconCache {
+    pub const DEFAULT_MAX_UNPINNED: usize = 96;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_max_unpinned(max_unpinned: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            pinned: HashSet::new(),
+            lru: VecDeque::new(),
+            max_unpinned,
+        }
+    }
+
+    pub fn get(&self, key: &IconKey) -> Option<&IconStatus> {
+        self.entries.get(key)
+    }
+
+    pub fn contains_key(&self, key: &IconKey) -> bool {
+        self.entries.contains_key(key)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn insert(&mut self, key: IconKey, status: IconStatus) {
+        let is_pinned = self.pinned.contains(&key);
+        self.entries.insert(key.clone(), status);
+        if !is_pinned {
+            self.touch_unpinned(&key);
+            self.evict_unpinned();
+        }
+    }
+
+    /// Updates the set of pinned keys (e.g. active dock windows).
+    /// Previously pinned keys that are no longer pinned (and not tracked in the
+    /// unpinned LRU) are evicted immediately. Returns the pinned keys that are
+    /// not yet present in the cache.
+    pub fn sync_pinned(&mut self, next_pinned: HashSet<IconKey>) -> Vec<IconKey> {
+        // Any newly pinned key is now owned by the pinned set rather than the unpinned LRU.
+        self.lru.retain(|k| !next_pinned.contains(k));
+        for old in self.pinned.difference(&next_pinned) {
+            if !self.lru.iter().any(|k| k == old) {
+                self.entries.remove(old);
+            }
+        }
+        self.pinned = next_pinned;
+        self.pinned
+            .iter()
+            .filter(|k| !self.entries.contains_key(*k))
+            .cloned()
+            .collect()
+    }
+
+    fn touch_unpinned(&mut self, key: &IconKey) {
+        if let Some(pos) = self.lru.iter().position(|k| k == key) {
+            self.lru.remove(pos);
+        }
+        self.lru.push_back(key.clone());
+    }
+
+    fn evict_unpinned(&mut self) {
+        while self.lru.len() > self.max_unpinned {
+            let Some(oldest) = self.lru.pop_front() else {
+                break;
+            };
+            if !self.pinned.contains(&oldest) {
+                self.entries.remove(&oldest);
+            }
+        }
+    }
+}
+
+pub type SharedIconCache = Arc<RwLock<IconCache>>;
+
+/// Returns the process-wide shared icon cache for all widgets (`dock`, `app-menu`, `boxed::button`).
 pub fn shared_icon_cache() -> &'static SharedIconCache {
     static CACHE: OnceLock<SharedIconCache> = OnceLock::new();
-    CACHE.get_or_init(|| Arc::new(RwLock::new(HashMap::new())))
+    CACHE.get_or_init(|| Arc::new(RwLock::new(IconCache::new())))
 }
 
 // ==========================================
@@ -58,26 +204,31 @@ pub fn shared_icon_cache() -> &'static SharedIconCache {
 /// asynchronous background load. When the icon finishes loading, `on_ready`
 /// is called so that the caller can trigger a redraw notification.
 pub fn ensure_icon_loaded(
-    icon_cache: &Arc<RwLock<HashMap<IconKey, IconStatus>>>,
+    icon_cache: &SharedIconCache,
     icon_key: IconKey,
     on_ready: impl FnOnce(&IconKey) + Send + Sync + 'static,
 ) {
     let ticket = Arc::new(());
     {
-        let mut cache = icon_cache.write().unwrap();
-        let std::collections::hash_map::Entry::Vacant(slot) = cache.entry(icon_key.clone()) else {
+        let Ok(mut cache) = icon_cache.write() else {
             return;
         };
-        slot.insert(IconStatus::Loading(ticket.clone()));
+        if cache.contains_key(&icon_key) {
+            return;
+        }
+        cache.insert(icon_key.clone(), IconStatus::Loading(ticket.clone()));
     }
     let cache = Arc::clone(icon_cache);
     get_backend_runtime_handle().spawn(async move {
         let status = load_and_rasterize_icon_async(&icon_key).await;
         let ready = matches!(status, IconStatus::Ready { .. });
         {
-            let mut cache = cache.write().unwrap();
+            let Ok(mut cache) = cache.write() else {
+                return;
+            };
             // Closing and reopening a window can start another load for the same key.
-            if !matches!(cache.get(&icon_key), Some(IconStatus::Loading(current)) if Arc::ptr_eq(current, &ticket)) {
+            if !matches!(cache.get(&icon_key), Some(IconStatus::Loading(current)) if Arc::ptr_eq(current, &ticket))
+            {
                 return;
             }
             cache.insert(icon_key.clone(), status);
@@ -93,7 +244,7 @@ pub fn ensure_icon_loaded(
 // ==========================================
 
 /// Main async entry point for icon loading.
-/// Attempts to find the icon by app_id first, then falls back to the configured
+/// Attempts to find the icon first, then falls back to the configured
 /// fallback path if provided.
 async fn load_and_rasterize_icon_async(icon: &IconKey) -> IconStatus {
     if let Some((pixels, width, height)) = fetch_icon_pixels(icon).await {
@@ -110,12 +261,12 @@ async fn load_and_rasterize_icon_async(icon: &IconKey) -> IconStatus {
         _ => return IconStatus::NotFound,
     };
 
-    let fb_key = IconKey {
-        app_id: fallback_str,
-        size: icon.size,
-        theme: icon.theme.clone(),
-        fallback: icon.fallback.clone(),
-    };
+    let fb_key = IconKey::icon_name(
+        fallback_str,
+        icon.size,
+        icon.theme.clone(),
+        icon.fallback.clone(),
+    );
 
     match fetch_icon_pixels(&fb_key).await {
         Some((pixels, width, height)) => IconStatus::Ready {
@@ -132,29 +283,6 @@ async fn load_and_rasterize_icon_async(icon: &IconKey) -> IconStatus {
 // ICON RESOLUTION (FREEDESKTOP)
 // ==========================================
 
-/// Only read the main entry; desktop actions can have their own icons.
-fn desktop_icon(content: &str) -> Option<(&str, Option<&str>)> {
-    let mut lines = content.lines().map(str::trim);
-    lines.find(|line| *line == "[Desktop Entry]")?;
-    let mut icon = None;
-    let mut class = None;
-    for line in lines.take_while(|line| !line.starts_with('[')) {
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let value = value.trim();
-        if value.is_empty() {
-            continue;
-        }
-        match key.trim() {
-            "Icon" => icon = Some(value),
-            "StartupWMClass" => class = Some(value),
-            _ => {}
-        }
-    }
-    Some((icon?, class))
-}
-
 fn get_icon_from_desktop_file(app_id: &str) -> Option<String> {
     if app_id.is_empty() || app_id.contains('/') {
         return None;
@@ -163,22 +291,19 @@ fn get_icon_from_desktop_file(app_id: &str) -> Option<String> {
     let entry = dirs
         .find_data_file(format!("applications/{app_id}.desktop"))
         .and_then(|path| std::fs::read_to_string(path).ok());
-    if let Some((icon, _)) = entry.as_deref().and_then(desktop_icon) {
+    if let Some((icon, _)) = entry.as_deref().and_then(parse_desktop_icon) {
         return Some(icon.to_owned());
     }
 
     // Some windows use StartupWMClass instead of the desktop file ID.
-    // Scan the XDG directories only on the first miss, across all docks.
+    // Scan the XDG directories only on the first miss, reusing `desktop::list_desktop_files`.
     static CLASS_ICONS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
         let mut icons = HashMap::new();
-        for path in xdg::BaseDirectories::new().list_data_files_once("applications") {
-            if path.extension().is_none_or(|ext| ext != "desktop") || !path.is_file() {
-                continue;
-            }
+        for (_, path) in list_desktop_files() {
             let Ok(content) = std::fs::read_to_string(path) else {
                 continue;
             };
-            if let Some((icon, Some(class))) = desktop_icon(&content) {
+            if let Some((icon, Some(class))) = parse_desktop_icon(&content) {
                 icons
                     .entry(class.to_owned())
                     .or_insert_with(|| icon.to_owned());
@@ -189,11 +314,33 @@ fn get_icon_from_desktop_file(app_id: &str) -> Option<String> {
     CLASS_ICONS.get(app_id).cloned()
 }
 
+fn build_names_to_try(app_id: &str, kind: IconLookupKind) -> Vec<String> {
+    let mut names_to_try = Vec::with_capacity(4);
+    if kind == IconLookupKind::AppId {
+        if let Some(desktop_icon_name) = get_icon_from_desktop_file(app_id) {
+            names_to_try.push(desktop_icon_name);
+        }
+    }
+
+    let (app_id_lower, app_id_short) = generate_search_variants(app_id);
+    for name in [app_id.to_owned(), app_id_lower, app_id_short] {
+        if !name.is_empty() && !names_to_try.contains(&name) {
+            names_to_try.push(name);
+        }
+    }
+    names_to_try
+}
+
 /// Fetches the raw BGRA pixel data for the given icon key.
 /// Runs the blocking filesystem I/O and image processing on a dedicated
 /// Tokio blocking thread to avoid stalling the async executor.
 async fn fetch_icon_pixels(icon: &IconKey) -> Option<(Vec<u8>, i32, i32)> {
-    let (app_id, theme, size) = (icon.app_id.to_string(), icon.theme.clone(), icon.size);
+    let (app_id, theme, size, kind) = (
+        icon.app_id.clone(),
+        icon.theme.clone(),
+        icon.size,
+        icon.kind,
+    );
 
     tokio::task::spawn_blocking(move || {
         let load = |path: &Path| {
@@ -206,20 +353,12 @@ async fn fetch_icon_pixels(icon: &IconKey) -> Option<(Vec<u8>, i32, i32)> {
             return load(path);
         }
 
-        let (app_id_lower, app_id_short) = generate_search_variants(&app_id);
-        let ordered_sizes = generate_ordered_sizes(size);
-
-        let mut names_to_try = Vec::new();
-
-        if let Some(desktop_icon_name) = get_icon_from_desktop_file(&app_id) {
-            names_to_try.push(desktop_icon_name);
-        }
-
-        for name in [app_id.clone(), app_id_lower, app_id_short] {
-            if !names_to_try.contains(&name) {
-                names_to_try.push(name);
-            }
-        }
+        let names_to_try = build_names_to_try(&app_id, kind);
+        let size_u16 = size.min(u16::MAX as u32) as u16;
+        let effective_theme = theme
+            .as_deref()
+            .filter(|t| !t.is_empty())
+            .or(DEFAULT_ICON_THEME.as_deref());
 
         for name in &names_to_try {
             let path = Path::new(name);
@@ -229,16 +368,15 @@ async fn fetch_icon_pixels(icon: &IconKey) -> Option<(Vec<u8>, i32, i32)> {
                 }
                 continue;
             }
-            for &size_u16 in &ordered_sizes {
-                let mut builder = freedesktop_icons::lookup(name).with_size(size_u16);
-                if let Some(t) = &theme {
-                    if !t.is_empty() {
-                        builder = builder.with_theme(t);
-                    }
-                }
-                if let Some(image) = builder.find().and_then(|path| load(&path)) {
-                    return Some(image);
-                }
+            let mut builder = freedesktop_icons::lookup(name)
+                .with_size(size_u16)
+                .with_size_scheme(SizeScheme::LargerClosest)
+                .with_cache();
+            if let Some(t) = effective_theme {
+                builder = builder.with_theme(t);
+            }
+            if let Some(image) = builder.find().and_then(|path| load(&path)) {
+                return Some(image);
             }
         }
         None
@@ -309,24 +447,10 @@ fn generate_search_variants(app_id: &str) -> (String, String) {
     let app_id_lower = app_id.to_lowercase();
     let app_id_short = app_id_lower
         .split('.')
-        .last()
+        .next_back()
         .unwrap_or(&app_id_lower)
         .to_string();
     (app_id_lower, app_id_short)
-}
-
-/// Generates an ordered list of standard icon sizes to try, starting from
-/// the closest size >= target and then falling back to smaller sizes.
-fn generate_ordered_sizes(target_size: u32) -> Vec<u16> {
-    const STANDARD_SIZES: [u16; 21] = [
-        8, 16, 20, 22, 24, 28, 32, 36, 42, 44, 48, 64, 72, 96, 128, 150, 192, 256, 384, 512, 1024,
-    ];
-    let partition_point = STANDARD_SIZES.partition_point(|&x| x < target_size as u16);
-    STANDARD_SIZES[partition_point..]
-        .iter()
-        .chain(STANDARD_SIZES[..partition_point].iter().rev())
-        .copied()
-        .collect()
 }
 
 #[cfg(test)]
@@ -334,19 +458,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_class_after_absolute_icon_path() {
-        let entry = "[Desktop Entry]\nIcon=/opt/example/icon.png\nStartupWMClass=org.example.dev\n";
-        assert_eq!(
-            desktop_icon(entry),
-            Some(("/opt/example/icon.png", Some("org.example.dev")))
-        );
+    fn icon_name_lookup_skips_desktop_file_resolution() {
+        let names = build_names_to_try("org.example.App", IconLookupKind::IconName);
+        assert_eq!(names, vec!["org.example.App", "org.example.app", "app"]);
     }
 
     #[test]
-    fn ignores_action_icons_and_classes() {
-        let entry =
-            "[Desktop Entry]\nIcon=example\n[Desktop Action New]\nIcon=new\nStartupWMClass=other";
-        assert_eq!(desktop_icon(entry), Some(("example", None)));
-        assert_eq!(desktop_icon(&entry.replace("Icon=example", "")), None);
+    fn bounded_lru_evicts_unpinned_while_preserving_pinned() {
+        let mut cache = IconCache::with_max_unpinned(2);
+        let pinned = IconKey::app_id("dock-app".into(), 32, None, None);
+        let mut set = HashSet::new();
+        set.insert(pinned.clone());
+        let missing = cache.sync_pinned(set);
+        assert_eq!(missing, vec![pinned.clone()]);
+        cache.insert(pinned.clone(), IconStatus::NotFound);
+
+        let a = IconKey::icon_name("a".into(), 32, None, None);
+        let b = IconKey::icon_name("b".into(), 32, None, None);
+        let c = IconKey::icon_name("c".into(), 32, None, None);
+        cache.insert(a.clone(), IconStatus::NotFound);
+        cache.insert(b.clone(), IconStatus::NotFound);
+        cache.insert(c.clone(), IconStatus::NotFound);
+
+        // Pinned key is preserved; oldest unpinned (`a`) is evicted.
+        assert!(cache.contains_key(&pinned));
+        assert!(!cache.contains_key(&a));
+        assert!(cache.contains_key(&b));
+        assert!(cache.contains_key(&c));
+
+        // Unpinning `pinned` removes it since it is not in the unpinned LRU.
+        cache.sync_pinned(HashSet::new());
+        assert!(!cache.contains_key(&pinned));
     }
 }

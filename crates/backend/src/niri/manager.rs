@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once, OnceLock, RwLock};
 
-use crate::dock::icons::{ensure_icon_loaded, IconKey, IconStatus};
+use crate::dock::icons::{ensure_icon_loaded, shared_icon_cache, SharedIconCache};
 use crate::dock::{DockCB, DockData, DockRegistry, DockWindowData, DockWorkspaceData, ID};
 use crate::runtime::get_backend_runtime_handle;
 use crate::workspace::{WorkspaceCB, WorkspaceCtx, WorkspaceData};
@@ -39,19 +39,28 @@ pub struct NiriManager {
     dock_registry: RwLock<DockRegistry>,
     workspace_registry: RwLock<WorkspaceCtx<NiriConf>>,
 
-    // Icon pixel cache — shared across all dock widgets via Arc.
-    icon_cache: Arc<RwLock<HashMap<IconKey, IconStatus>>>,
+    // Icon pixel cache — unified with `backend::icons::shared_icon_cache()` in production.
+    icon_cache: SharedIconCache,
 }
 
 impl NiriManager {
-    fn new() -> Self {
+    fn with_icon_cache(icon_cache: SharedIconCache) -> Self {
         Self {
             cache: RwLock::new(DataCache::default()),
             needs_windows: AtomicBool::new(false),
             dock_registry: RwLock::new(DockRegistry::new()),
             workspace_registry: RwLock::new(WorkspaceCtx::new()),
-            icon_cache: Arc::new(RwLock::new(HashMap::new())),
+            icon_cache,
         }
+    }
+
+    #[cfg(test)]
+    fn new() -> Self {
+        Self::with_icon_cache(Arc::new(RwLock::new(crate::dock::icons::IconCache::new())))
+    }
+
+    fn new_shared() -> Self {
+        Self::with_icon_cache(Arc::clone(shared_icon_cache()))
     }
 
     // ==========================================
@@ -182,12 +191,9 @@ impl NiriManager {
 
     // The registry lock keeps the union of all outputs stable through eviction.
     fn sync_icons(&self, registry: &DockRegistry) {
-        let mut keys = registry.active_icons();
-        self.icon_cache
-            .write()
-            .unwrap()
-            .retain(|key, _| keys.remove(key));
-        for key in keys {
+        let active = registry.active_icons();
+        let missing = self.icon_cache.write().unwrap().sync_pinned(active);
+        for key in missing {
             ensure_icon_loaded(&self.icon_cache, key, |key| {
                 get_manager().dock_registry.read().unwrap().icon_ready(key);
             });
@@ -297,7 +303,7 @@ impl NiriManager {
     }
 
     /// Returns a clone of the shared icon cache `Arc` for the dock frontend.
-    pub fn icon_cache(&self) -> Arc<RwLock<HashMap<IconKey, IconStatus>>> {
+    pub fn icon_cache(&self) -> SharedIconCache {
         Arc::clone(&self.icon_cache)
     }
 
@@ -472,7 +478,7 @@ static MANAGER: OnceLock<NiriManager> = OnceLock::new();
 static LISTENER: Once = Once::new();
 
 pub fn get_manager() -> &'static NiriManager {
-    let manager = MANAGER.get_or_init(NiriManager::new);
+    let manager = MANAGER.get_or_init(NiriManager::new_shared);
     LISTENER.call_once(start_listener);
     manager
 }
@@ -774,17 +780,12 @@ mod tests {
             (cb, rx)
         });
         drop(cache);
-        let key = IconKey {
-            app_id: String::new(),
-            size: 16,
-            theme: None,
-            fallback: None,
-        };
+        let key = crate::dock::icons::IconKey::app_id(String::new(), 16, None, None);
         manager
             .icon_cache
             .write()
             .unwrap()
-            .insert(key.clone(), IconStatus::NotFound);
+            .insert(key.clone(), crate::dock::icons::IconStatus::NotFound);
         manager.notify(Changes {
             dock: true,
             icons: true,
@@ -840,12 +841,16 @@ mod tests {
             dock: true,
             icons: false,
         });
-        manager.dock_registry.read().unwrap().icon_ready(&IconKey {
-            app_id: "app".into(),
-            size: 16,
-            theme: None,
-            fallback: None,
-        });
+        manager
+            .dock_registry
+            .read()
+            .unwrap()
+            .icon_ready(&crate::dock::icons::IconKey::app_id(
+                "app".into(),
+                16,
+                None,
+                None,
+            ));
         let refreshed = receivers[0].try_recv().unwrap();
         assert!(Arc::ptr_eq(&initial[0], &refreshed));
         assert_eq!(refreshed.windows[0].title.as_deref(), Some("renamed"));

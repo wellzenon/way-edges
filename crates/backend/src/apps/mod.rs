@@ -10,6 +10,7 @@ use futures_util::StreamExt;
 use inotify::{Inotify, WatchMask};
 use tokio::sync::mpsc;
 
+use crate::desktop::application_dirs;
 use crate::runtime::get_backend_runtime_handle;
 
 pub use desktop::{launch_app, AppEntry};
@@ -45,29 +46,50 @@ async fn run_catalog_actor(
     tx_self: mpsc::UnboundedSender<CatalogMsg>,
 ) {
     let mut subscribers: HashMap<SubId, Sender<Arc<Vec<AppEntry>>>> = HashMap::new();
-    let initial = tokio::task::spawn_blocking(desktop::scan_applications)
-        .await
-        .unwrap_or_default();
-    let mut catalog = Arc::new(initial);
+    let mut catalog: Option<Arc<Vec<AppEntry>>> = None;
 
     spawn_directory_watcher(tx_self);
 
     while let Some(msg) = rx.recv().await {
         match msg {
             CatalogMsg::Subscribe { id, sender } => {
-                let _ = sender.send(Arc::clone(&catalog));
+                let current = match &catalog {
+                    Some(existing) => Arc::clone(existing),
+                    None => {
+                        let scanned = tokio::task::spawn_blocking(desktop::scan_applications)
+                            .await
+                            .unwrap_or_default();
+                        let arc = Arc::new(scanned);
+                        catalog = Some(Arc::clone(&arc));
+                        arc
+                    }
+                };
+                let _ = sender.send(current);
                 subscribers.insert(id, sender);
             }
             CatalogMsg::Unsubscribe(id) => {
                 subscribers.remove(&id);
+                if subscribers.is_empty() {
+                    catalog = None;
+                }
             }
             CatalogMsg::Rescan => {
+                if subscribers.is_empty() {
+                    catalog = None;
+                    continue;
+                }
                 let next = tokio::task::spawn_blocking(desktop::scan_applications)
                     .await
                     .unwrap_or_default();
-                if *catalog != next {
-                    catalog = Arc::new(next);
-                    subscribers.retain(|_, sender| sender.send(Arc::clone(&catalog)).is_ok());
+                let changed = catalog.as_deref().is_none_or(|prev| prev != &next);
+                if changed {
+                    let arc = Arc::new(next);
+                    subscribers.retain(|_, sender| sender.send(Arc::clone(&arc)).is_ok());
+                    catalog = if subscribers.is_empty() {
+                        None
+                    } else {
+                        Some(arc)
+                    };
                 }
             }
         }
@@ -86,7 +108,7 @@ fn spawn_directory_watcher(tx: mpsc::UnboundedSender<CatalogMsg>) {
             | WatchMask::MOVED_FROM
             | WatchMask::MOVED_TO;
         let mut watched_any = false;
-        for dir in desktop::application_dirs() {
+        for dir in application_dirs() {
             if dir.is_dir() && inotify.watches().add(&dir, mask).is_ok() {
                 watched_any = true;
             }
@@ -97,13 +119,32 @@ fn spawn_directory_watcher(tx: mpsc::UnboundedSender<CatalogMsg>) {
         let Ok(mut stream) = inotify.into_event_stream([0u8; 4096]) else {
             return;
         };
-        while let Some(event) = stream.next().await {
-            if event.is_err() {
-                break;
+
+        // True trailing debounce: coalesce bursts of package-manager writes into
+        // a single rescan after 300ms of quiet.
+        const DEBOUNCE: Duration = Duration::from_millis(300);
+        let mut pending = false;
+        let sleep = tokio::time::sleep(DEBOUNCE);
+        tokio::pin!(sleep);
+
+        loop {
+            tokio::select! {
+                event = stream.next() => {
+                    match event {
+                        Some(Ok(_)) => {
+                            pending = true;
+                            sleep.as_mut().reset(tokio::time::Instant::now() + DEBOUNCE);
+                        }
+                        Some(Err(_)) | None => break,
+                    }
+                }
+                () = &mut sleep, if pending => {
+                    pending = false;
+                    if tx.send(CatalogMsg::Rescan).is_err() {
+                        break;
+                    }
+                }
             }
-            // Debounce rapid package-manager writes.
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            let _ = tx.send(CatalogMsg::Rescan);
         }
     });
 }

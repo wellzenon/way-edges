@@ -1,4 +1,4 @@
-use cairo::{Format, ImageSurface};
+use cairo::ImageSurface;
 
 use crate::{
     mouse_state::{MouseEvent, MouseStateData},
@@ -9,32 +9,12 @@ pub mod app_menu;
 pub mod boxed;
 pub mod button;
 pub mod dock;
+pub mod render;
 pub mod slide;
 pub mod workspace;
 pub mod wrapbox;
 
-pub fn bgra_to_surface(pixels: &[u8], width: i32, height: i32) -> Option<ImageSurface> {
-    if width <= 0 || height <= 0 {
-        return None;
-    }
-    let mut surface = ImageSurface::create(Format::ARgb32, width, height).ok()?;
-    let stride = surface.stride() as usize;
-    let w_bytes = (width as usize) * 4;
-    if pixels.len() < w_bytes * (height as usize) {
-        return None;
-    }
-    {
-        let mut data = surface.data().ok()?;
-        for (dest_row, src_row) in data
-            .chunks_exact_mut(stride)
-            .zip(pixels.chunks_exact(w_bytes))
-        {
-            dest_row[..w_bytes].copy_from_slice(src_row);
-        }
-    }
-    surface.mark_dirty();
-    Some(surface)
-}
+pub use render::bgra_to_surface;
 
 pub trait WidgetContext: std::fmt::Debug {
     fn redraw(&mut self) -> ImageSurface;
@@ -46,6 +26,12 @@ pub trait WidgetContext: std::fmt::Debug {
         false
     }
     fn on_drawer_state_change(&mut self, _open: bool) -> bool {
+        false
+    }
+    /// Called when a `trigger_on_hover == false` drawer finishes its close
+    /// animation (`progress <= 0.0 && !is_drawer_open`). Returns `true` if
+    /// the widget needs a redraw on next open (e.g. search was cleared).
+    fn on_hidden(&mut self) -> bool {
         false
     }
 }

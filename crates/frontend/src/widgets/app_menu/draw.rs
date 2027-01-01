@@ -1,163 +1,76 @@
-use std::collections::HashMap;
-
 use backend::apps::AppEntry;
-use backend::icons::IconKey;
-use cairo::{Context, Format, ImageSurface, Rectangle};
+use cairo::{Context, ImageSurface, Rectangle};
 use config::def::widgets::app_menu::AppMenuConfig;
-use cosmic_text::{Attrs, Buffer, Color, FontSystem, Metrics, Shaping, SwashCache, Wrap};
+use cosmic_text::{Color, FontSystem, SwashCache};
 use util::color::cairo_set_color;
 
+use crate::widgets::render::{
+    draw_rounded_rect, paint_buffer, rounded_rect_path, GlyphCache, TextCache as SharedTextCache,
+    TextOverflow,
+};
+
 use super::layout::AppMenuLayout;
+use super::{CachedIcon, IconSurfaceLru};
 
-fn rounded_rect_path(cr: &Context, x: f64, y: f64, w: f64, h: f64, radius: f64) {
-    let r = radius.clamp(0.0, (w / 2.0).min(h / 2.0).max(0.0));
-    let deg = std::f64::consts::PI / 180.0;
-    cr.new_sub_path();
-    cr.arc(x + w - r, y + r, r, -90.0 * deg, 0.0);
-    cr.arc(x + w - r, y + h - r, r, 0.0, 90.0 * deg);
-    cr.arc(x + r, y + h - r, r, 90.0 * deg, 180.0 * deg);
-    cr.arc(x + r, y + r, r, 180.0 * deg, 270.0 * deg);
-    cr.close_path();
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum TextSlot {
+    Search,
+    Empty,
+    FallbackIcon,
+    Label(usize),
 }
 
-fn fill_and_stroke(
-    cr: &Context,
-    rect: &Rectangle,
-    radius: f64,
-    border_width: f64,
-    border_color: Color,
-    bg_color: Color,
-) {
-    let (x, y, w, h) = (rect.x(), rect.y(), rect.width(), rect.height());
-    if w <= 0.0 || h <= 0.0 {
-        return;
-    }
-    rounded_rect_path(cr, x, y, w, h, radius);
-    cairo_set_color(cr, bg_color);
-    let _ = cr.fill();
-
-    if border_width > 0.0 && w > border_width && h > border_width {
-        let half = border_width / 2.0;
-        rounded_rect_path(
-            cr,
-            x + half,
-            y + half,
-            w - border_width,
-            h - border_width,
-            (radius - half).max(0.0),
-        );
-        cr.set_line_width(border_width);
-        cairo_set_color(cr, border_color);
-        let _ = cr.stroke();
-    }
-}
+pub(super) type TextCache = SharedTextCache<TextSlot>;
 
 #[allow(clippy::too_many_arguments)]
-fn paint_text(
+fn paint_cached_text(
+    cache: &mut TextCache,
+    slot: TextSlot,
     cr: &Context,
     fonts: &mut FontSystem,
     swash: &mut SwashCache,
+    glyphs: &mut GlyphCache,
     text: &str,
-    font_size: f32,
+    font_size: i32,
     family: cosmic_text::Family<'_>,
-    max_width: Option<f32>,
+    max_width: Option<f64>,
     max_lines: usize,
     x: f64,
     y: f64,
     center_x_in: Option<f64>,
     color: Color,
 ) -> f64 {
-    let line_height = (font_size * 1.25).max(1.0);
-    let mut buffer = Buffer::new(fonts, Metrics::new(font_size, line_height));
-    buffer.set_wrap(
+    let wrap = max_width.is_some();
+    let cached = cache.get_or_shape(
+        slot,
         fonts,
-        if max_width.is_some() {
-            Wrap::WordOrGlyph
-        } else {
-            Wrap::None
-        },
+        text,
+        font_size,
+        1.25,
+        family,
+        max_width,
+        None,
+        wrap,
+        TextOverflow::Clip,
     );
-    buffer.set_size(fonts, max_width, None);
-    let attrs = Attrs::new().family(family);
-    buffer.set_text(fonts, text, &attrs, Shaping::Advanced);
-    buffer.shape_until_scroll(fonts, false);
-
-    let mut max_line_w = 0.0_f64;
-    for (line_idx, run) in buffer.layout_runs().enumerate() {
-        if line_idx >= max_lines {
-            break;
-        }
-        max_line_w = max_line_w.max(run.line_w as f64);
-        let offset_x = center_x_in
-            .map(|box_w| ((box_w - run.line_w as f64) / 2.0).max(0.0))
-            .unwrap_or(0.0);
-        for glyph in run.glyphs.iter() {
-            let physical = glyph.physical((0.0, 0.0), 1.0);
-            let Some(img) = swash.get_image(fonts, physical.cache_key) else {
-                continue;
-            };
-            if img.placement.width == 0 || img.placement.height == 0 {
-                continue;
-            }
-            let gx = x + offset_x + physical.x as f64 + img.placement.left as f64;
-            let gy = y + run.line_y as f64 + physical.y as f64 - img.placement.top as f64;
-            let w = img.placement.width as i32;
-            let h = img.placement.height as i32;
-            let Ok(mut surf) = ImageSurface::create(Format::ARgb32, w, h) else {
-                continue;
-            };
-            let stride = surf.stride() as usize;
-            if let Ok(mut data) = surf.data() {
-                match img.content {
-                    cosmic_text::SwashContent::Mask => {
-                        for row in 0..(h as usize) {
-                            let src = &img.data[row * (w as usize)..(row + 1) * (w as usize)];
-                            let dst = &mut data[row * stride..row * stride + (w as usize) * 4];
-                            for (i, &alpha) in src.iter().enumerate() {
-                                let a = ((alpha as u16 * color.a() as u16) / 255) as u8;
-                                let r = ((color.r() as u16 * a as u16) / 255) as u8;
-                                let g = ((color.g() as u16 * a as u16) / 255) as u8;
-                                let b = ((color.b() as u16 * a as u16) / 255) as u8;
-                                dst[i * 4] = b;
-                                dst[i * 4 + 1] = g;
-                                dst[i * 4 + 2] = r;
-                                dst[i * 4 + 3] = a;
-                            }
-                        }
-                    }
-                    cosmic_text::SwashContent::Color => {
-                        for row in 0..(h as usize) {
-                            let src =
-                                &img.data[row * (w as usize) * 4..(row + 1) * (w as usize) * 4];
-                            let dst = &mut data[row * stride..row * stride + (w as usize) * 4];
-                            for i in 0..(w as usize) {
-                                let r = src[i * 4];
-                                let g = src[i * 4 + 1];
-                                let b = src[i * 4 + 2];
-                                let a = src[i * 4 + 3];
-                                let pr = ((r as u16 * a as u16) / 255) as u8;
-                                let pg = ((g as u16 * a as u16) / 255) as u8;
-                                let pb = ((b as u16 * a as u16) / 255) as u8;
-                                dst[i * 4] = pb;
-                                dst[i * 4 + 1] = pg;
-                                dst[i * 4 + 2] = pr;
-                                dst[i * 4 + 3] = a;
-                            }
-                        }
-                    }
-                    cosmic_text::SwashContent::SubpixelMask => {}
-                }
-            }
-            surf.mark_dirty();
-            let _ = cr.set_source_surface(&surf, gx, gy);
-            let _ = cr.paint();
-        }
-    }
+    let max_line_w = cached.max_line_w;
+    paint_buffer(
+        cr,
+        &cached.buffer,
+        x,
+        y,
+        max_lines,
+        center_x_in,
+        color,
+        fonts,
+        swash,
+        glyphs,
+    );
     max_line_w
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn paint(
+pub(super) fn paint(
     surface: &ImageSurface,
     layout: &AppMenuLayout,
     config: &AppMenuConfig,
@@ -168,17 +81,21 @@ pub fn paint(
     selected: usize,
     hovered: Option<usize>,
     scroll_offset: f64,
-    icons: &HashMap<IconKey, ImageSurface>,
+    icons: &IconSurfaceLru,
     fonts: &mut FontSystem,
     swash: &mut SwashCache,
+    glyphs: &mut GlyphCache,
+    text_cache: &mut TextCache,
 ) {
+    text_cache.sweep_unused();
+
     let Ok(cr) = Context::new(surface) else {
         return;
     };
 
     // Container background
     let container = Rectangle::new(0.0, 0.0, layout.total_width, layout.total_height);
-    fill_and_stroke(
+    draw_rounded_rect(
         &cr,
         &container,
         config.border_radius,
@@ -193,7 +110,7 @@ pub fn paint(
     } else {
         config.search.border_color
     };
-    fill_and_stroke(
+    draw_rounded_rect(
         &cr,
         &layout.search_rect,
         config.search.border_radius,
@@ -227,12 +144,15 @@ pub fn paint(
     } else {
         config.search.fg_color
     };
-    let drawn_w = paint_text(
+    let drawn_w = paint_cached_text(
+        text_cache,
+        TextSlot::Search,
         &cr,
         fonts,
         swash,
+        glyphs,
         display_text,
-        config.search.font_size as f32,
+        config.search.font_size,
         config.search.font_family.as_family(),
         None,
         1,
@@ -270,14 +190,17 @@ pub fn paint(
 
     if filtered.is_empty() {
         let msg = "No applications found";
-        paint_text(
+        paint_cached_text(
+            text_cache,
+            TextSlot::Empty,
             &cr,
             fonts,
             swash,
+            glyphs,
             msg,
-            config.search.font_size as f32,
+            config.search.font_size,
             config.font_family.as_family(),
-            Some(layout.grid_viewport.width() as f32),
+            Some(layout.grid_viewport.width()),
             1,
             layout.grid_viewport.x(),
             layout.grid_viewport.y() + layout.grid_viewport.height() / 2.0 - 10.0,
@@ -308,7 +231,7 @@ pub fn paint(
             } else {
                 config.item_border_color
             };
-            fill_and_stroke(
+            draw_rounded_rect(
                 &cr,
                 &rect,
                 config.item_border_radius,
@@ -321,16 +244,7 @@ pub fn paint(
             let icon_x = rect.x() + (rect.width() - icon_size) / 2.0;
             let icon_y = rect.y() + 8.0;
 
-            let key = IconKey {
-                app_id: entry
-                    .icon
-                    .clone()
-                    .unwrap_or_else(|| entry.id.trim_end_matches(".desktop").to_string()),
-                size: icon_size.round().max(1.0) as u32,
-                theme: config.icon_theme.clone(),
-                fallback: config.icon_fallback.clone(),
-            };
-            if let Some(icon_surf) = icons.get(&key) {
+            if let Some(CachedIcon::Ready(icon_surf)) = icons.get(entry.icon_key.as_ref()) {
                 let _ = cr.set_source_surface(icon_surf, icon_x.round(), icon_y.round());
                 let _ = cr.paint();
             } else {
@@ -339,12 +253,15 @@ pub fn paint(
                     .as_deref()
                     .filter(|s| !s.ends_with(".svg") && !s.ends_with(".png"))
                     .unwrap_or("?");
-                paint_text(
+                paint_cached_text(
+                    text_cache,
+                    TextSlot::FallbackIcon,
                     &cr,
                     fonts,
                     swash,
+                    glyphs,
                     fallback,
-                    (icon_size * 0.65).max(12.0) as f32,
+                    (icon_size * 0.65).max(12.0) as i32,
                     config.font_family.as_family(),
                     None,
                     1,
@@ -361,18 +278,22 @@ pub fn paint(
             } else {
                 config.fg_color
             };
-            paint_text(
+            let label_w = (rect.width() - 10.0).max(16.0);
+            paint_cached_text(
+                text_cache,
+                TextSlot::Label(entry_idx),
                 &cr,
                 fonts,
                 swash,
+                glyphs,
                 &entry.name,
-                config.font_size as f32,
+                config.font_size,
                 config.font_family.as_family(),
-                Some((rect.width() - 10.0).max(16.0) as f32),
+                Some(label_w),
                 2,
                 rect.x() + 5.0,
                 label_y,
-                Some((rect.width() - 10.0).max(16.0)),
+                Some(label_w),
                 label_color,
             );
         }

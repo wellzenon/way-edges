@@ -8,9 +8,10 @@ use crate::animation::ToggleAnimationRc;
 use crate::mouse_state::{MouseEvent, MouseStateData};
 use crate::wayland::app::WidgetBuilder;
 use crate::widgets::boxed::{init_boxed_widget, BoxedWidgetCtxRc, BoxedWidgetRouter};
+use crate::widgets::render::{bgra_to_surface, with_render_context, FrameBuffers, GlyphCache};
 use backend::dock::icons::{IconKey, IconStatus};
 use backend::dock::{DockCB, DockData, DockHandler};
-use cairo::{Format, ImageSurface};
+use cairo::ImageSurface;
 use config::def::widgets::dock::{DockConfig, ShowTitles};
 use cosmic_text::{FontSystem, SwashCache};
 use smithay_client_toolkit::output::OutputInfo;
@@ -22,33 +23,6 @@ use std::time::Duration;
 
 use super::WidgetContext;
 use layout::{DockLayout, DockWidgetSizes, Transition, WidgetSectionKind, WidthCache};
-
-// All Docks on the Wayland event loop share one font database.
-thread_local! {
-    static FONTS: RefCell<FontSystem> = RefCell::new(FontSystem::new());
-}
-
-#[derive(Debug, Default)]
-struct FrameBuffers([Option<ImageSurface>; 2]);
-
-impl FrameBuffers {
-    fn next(&mut self, width: i32, height: i32) -> ImageSurface {
-        // The previous frame is still owned by the widget buffer during redraw.
-        self.0.swap(0, 1);
-        if let Some(surface) = &mut self.0[0] {
-            if surface.width() == width && surface.height() == height {
-                // Cairo grants mutable data only when no external reader holds this frame.
-                if surface.data().map(|mut data| data.fill(0)).is_ok() {
-                    return surface.clone();
-                }
-            }
-        }
-        let surface = ImageSurface::create(Format::ARgb32, width, height)
-            .expect("Failed to allocate dock surface");
-        self.0[0] = Some(surface.clone());
-        surface
-    }
-}
 
 #[derive(Debug, Default)]
 struct DockState {
@@ -120,9 +94,7 @@ pub struct DockCtx {
     hover_transition: ToggleAnimationRc,
     hover: hover::HoverState,
     drag: drag::DragState,
-    pub swash_cache: SwashCache,
     pub icon_surface_cache: HashMap<IconKey, ImageSurface>,
-    glyph_cache: draw::GlyphCache,
     dock_data: Rc<RefCell<DockState>>,
     pub handler: DockHandler,
     pub is_vertical: bool,
@@ -168,12 +140,12 @@ impl DockCtx {
         let config = &self.config.windows;
 
         for app_id in active {
-            let key = IconKey {
-                app_id: app_id.to_owned(),
-                theme: config.icon_theme.clone(),
-                size: config.icon_size as u32,
-                fallback: config.icon_fallback.clone(),
-            };
+            let key = IconKey::app_id(
+                app_id.to_owned(),
+                config.icon_size as u32,
+                config.icon_theme.clone(),
+                config.icon_fallback.clone(),
+            );
 
             if self.icon_surface_cache.contains_key(&key) {
                 continue;
@@ -186,18 +158,7 @@ impl DockCtx {
                 ..
             }) = backend_cache.get(&key)
             {
-                if let Ok(mut surface) = ImageSurface::create(Format::ARgb32, *width, *height) {
-                    let stride = surface.stride() as usize;
-                    if let Ok(mut data) = surface.data() {
-                        let w_bytes = (*width * 4) as usize;
-                        for (dest_row, src_row) in data
-                            .chunks_exact_mut(stride)
-                            .zip(pixels.chunks_exact(w_bytes))
-                        {
-                            dest_row[..w_bytes].copy_from_slice(src_row);
-                        }
-                    }
-                    surface.mark_dirty();
+                if let Some(surface) = bgra_to_surface(pixels, *width, *height) {
                     resized |=
                         *width as f64 != config.icon_size || *height as f64 != config.icon_size;
                     self.icon_surface_cache.insert(key, surface);
@@ -290,7 +251,12 @@ impl DockCtx {
         }
     }
 
-    fn render(&mut self, fonts: &mut FontSystem) -> ImageSurface {
+    fn render(
+        &mut self,
+        fonts: &mut FontSystem,
+        swash: &mut SwashCache,
+        glyphs: &mut GlyphCache,
+    ) -> ImageSurface {
         let start_surfaces: Vec<ImageSurface> = self
             .start_widgets
             .iter()
@@ -352,8 +318,8 @@ impl DockCtx {
             &self.config,
             &self.icon_surface_cache,
             fonts,
-            &mut self.swash_cache,
-            &mut self.glyph_cache,
+            swash,
+            glyphs,
             &mut self.text_cache,
         );
 
@@ -363,7 +329,7 @@ impl DockCtx {
 
 impl WidgetContext for DockCtx {
     fn redraw(&mut self) -> ImageSurface {
-        FONTS.with_borrow_mut(|fonts| self.render(fonts))
+        with_render_context(|fonts, swash, glyphs| self.render(fonts, swash, glyphs))
     }
 
     fn on_mouse_event(&mut self, _data: &MouseStateData, event: MouseEvent) -> bool {
@@ -704,9 +670,7 @@ pub fn init_widget(
         drag: drag::DragState::with_anchor_shift(anchor_shift),
         widths: WidthCache::default(),
         frames: FrameBuffers::default(),
-        swash_cache: cosmic_text::SwashCache::new(),
         icon_surface_cache: HashMap::new(),
-        glyph_cache: draw::GlyphCache::default(),
         dock_data,
         handler,
         is_vertical,

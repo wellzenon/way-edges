@@ -314,14 +314,14 @@ impl<S: knus::traits::ErrorSpan> knus::Decode<S> for WidgetAction {
             };
             match first_str.as_ref() {
                 "exec" => Ok(Self::Exec(target.to_string())),
-                "toggle-widget" => Ok(Self::ToggleWidget(target.to_string())),
-                "open-widget" => Ok(Self::OpenWidget(target.to_string())),
-                "close-widget" => Ok(Self::CloseWidget(target.to_string())),
+                "toggle" => Ok(Self::ToggleWidget(target.to_string())),
+                "open" => Ok(Self::OpenWidget(target.to_string())),
+                "close" => Ok(Self::CloseWidget(target.to_string())),
                 "toggle-pin" => Ok(Self::TogglePin(target.to_string())),
                 other => Err(DecodeError::unsupported(
                     &first.literal,
                     format!(
-                        "Unknown action kind '{other}', expected exec, toggle-widget, open-widget, close-widget or toggle-pin"
+                        "Unknown action kind '{other}', expected exec, toggle, open, close or toggle-pin"
                     ),
                 )),
             }
@@ -340,9 +340,9 @@ impl<'de> Deserialize<'de> for WidgetAction {
         #[serde(rename_all = "kebab-case", tag = "type", content = "target")]
         enum TaggedAction {
             Exec(String),
-            ToggleWidget(String),
-            OpenWidget(String),
-            CloseWidget(String),
+            Toggle(String),
+            Open(String),
+            Close(String),
             TogglePin(String),
         }
 
@@ -356,9 +356,9 @@ impl<'de> Deserialize<'de> for WidgetAction {
         match ActionRepr::deserialize(deserializer)? {
             ActionRepr::Str(s) => Ok(Self::parse_command(&s)),
             ActionRepr::Tagged(TaggedAction::Exec(cmd)) => Ok(Self::Exec(cmd)),
-            ActionRepr::Tagged(TaggedAction::ToggleWidget(ns)) => Ok(Self::ToggleWidget(ns)),
-            ActionRepr::Tagged(TaggedAction::OpenWidget(ns)) => Ok(Self::OpenWidget(ns)),
-            ActionRepr::Tagged(TaggedAction::CloseWidget(ns)) => Ok(Self::CloseWidget(ns)),
+            ActionRepr::Tagged(TaggedAction::Toggle(ns)) => Ok(Self::ToggleWidget(ns)),
+            ActionRepr::Tagged(TaggedAction::Open(ns)) => Ok(Self::OpenWidget(ns)),
+            ActionRepr::Tagged(TaggedAction::Close(ns)) => Ok(Self::CloseWidget(ns)),
             ActionRepr::Tagged(TaggedAction::TogglePin(ns)) => Ok(Self::TogglePin(ns)),
         }
     }
@@ -381,7 +381,7 @@ impl JsonSchema for WidgetAction {
                     "properties": {
                         "type": {
                             "type": "string",
-                            "enum": ["exec", "toggle-widget", "open-widget", "close-widget", "toggle-pin"]
+                            "enum": ["exec", "toggle", "open", "close", "toggle-pin"]
                         },
                         "target": { "type": "string" }
                     },

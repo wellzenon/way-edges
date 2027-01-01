@@ -105,11 +105,13 @@ impl DockRegistry {
         let mut keys = std::collections::HashSet::new();
         for cb in self.cb.values().filter(|cb| cb.icon_size > 0) {
             let Some(data) = &cb.last_data else { continue };
-            keys.extend(data.windows.iter().map(|win| icons::IconKey {
-                app_id: win.app_id.clone().unwrap_or_default(),
-                size: cb.icon_size,
-                theme: cb.icon_theme.clone(),
-                fallback: cb.icon_fallback.clone(),
+            keys.extend(data.windows.iter().map(|win| {
+                icons::IconKey::app_id(
+                    win.app_id.clone().unwrap_or_default(),
+                    cb.icon_size,
+                    cb.icon_theme.clone(),
+                    cb.icon_fallback.clone(),
+                )
             }));
         }
         keys
@@ -180,9 +182,7 @@ impl DockHandler {
     /// Returns a reference to the shared icon pixel cache.
     /// The cache is managed by the agnostic `icons` module and shared across
     /// all dock widgets via `Arc`.
-    pub fn icon_cache(
-        &self,
-    ) -> &std::sync::Arc<std::sync::RwLock<HashMap<icons::IconKey, icons::IconStatus>>> {
+    pub fn icon_cache(&self) -> &icons::SharedIconCache {
         match self {
             DockHandler::Niri(h) => &h.icon_cache,
         }

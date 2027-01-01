@@ -196,11 +196,12 @@ impl App {
         source_surface: Option<WlSurface>,
     ) {
         for w in self.widget_map.get_widgets(name) {
-            let mut wg = w.lock().unwrap();
-            if output.is_some_and(|o| &wg.output != o) {
-                continue;
+            if let Ok(mut wg) = w.lock() {
+                if output.is_some_and(|o| &wg.output != o) {
+                    continue;
+                }
+                wg.toggle_drawer(self, source_surface.clone());
             }
-            wg.toggle_drawer(self, source_surface.clone());
         }
     }
 
@@ -211,40 +212,44 @@ impl App {
         source_surface: Option<WlSurface>,
     ) {
         for w in self.widget_map.get_widgets(name) {
-            let mut wg = w.lock().unwrap();
-            if output.is_some_and(|o| &wg.output != o) {
-                continue;
+            if let Ok(mut wg) = w.lock() {
+                if output.is_some_and(|o| &wg.output != o) {
+                    continue;
+                }
+                wg.open_drawer(self, source_surface.clone());
             }
-            wg.open_drawer(self, source_surface.clone());
         }
     }
 
     fn close_drawer(&mut self, name: &str, output: Option<&WlOutput>) {
         for w in self.widget_map.get_widgets(name) {
-            let mut wg = w.lock().unwrap();
-            if output.is_some_and(|o| &wg.output != o) {
-                continue;
+            if let Ok(mut wg) = w.lock() {
+                if output.is_some_and(|o| &wg.output != o) {
+                    continue;
+                }
+                wg.close_drawer(self);
             }
-            wg.close_drawer(self);
         }
     }
 
     pub(crate) fn hold_surface_open(&mut self, surface: &WlSurface) {
         if let Some(w) = SurfaceData::from_wl(surface).get_widget() {
-            let mut wg = w.lock().unwrap();
-            wg.window_pop_state.hold_external();
-            wg.try_redraw(self);
+            if let Ok(mut wg) = w.lock() {
+                wg.window_pop_state.hold_external();
+                wg.try_redraw(self);
+            }
         }
     }
 
     pub(crate) fn release_surface_open(&mut self, surface: &WlSurface) {
         if let Some(w) = SurfaceData::from_wl(surface).get_widget() {
-            let mut wg = w.lock().unwrap();
-            let hovering = wg.mouse_state.is_hovering();
-            if let Some((duration, guard)) = wg.window_pop_state.release_external(hovering) {
-                schedule_pop_timeout(self, wg.layer.clone(), duration, guard);
+            if let Ok(mut wg) = w.lock() {
+                let hovering = wg.mouse_state.is_hovering();
+                if let Some((duration, guard)) = wg.window_pop_state.release_external(hovering) {
+                    schedule_pop_timeout(self, wg.layer.clone(), duration, guard);
+                }
+                wg.try_redraw(self);
             }
-            wg.try_redraw(self);
         }
     }
 
@@ -540,6 +545,9 @@ impl Widget {
                 self.layer
                     .wl_surface()
                     .set_input_region(Some(region.wl_region()));
+            }
+            if self.w.on_hidden() {
+                self.widget_has_update = true;
             }
         } else {
             self.layer.wl_surface().set_input_region(None);
