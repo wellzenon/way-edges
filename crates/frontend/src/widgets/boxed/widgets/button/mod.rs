@@ -3,7 +3,7 @@ mod draw;
 use backend::icons::{ensure_icon_loaded, shared_icon_cache, IconKey, IconStatus};
 use cairo::ImageSurface;
 use calloop::channel::Sender;
-use config::def::{shared::WidgetAction, widgets::boxed::button::BoxedButtonConfig};
+use config::def::widgets::boxed::button::BoxedButtonConfig;
 use cosmic_text::Buffer;
 use wayland_client::protocol::{wl_output::WlOutput, wl_surface::WlSurface};
 
@@ -59,7 +59,7 @@ pub struct BoxedButtonCtx {
     action_sender: Sender<AppAction>,
     output: WlOutput,
     surface: WlSurface,
-    close_parent_on_action: bool,
+    unpin_parent_on_action: bool,
 }
 
 impl BoxedButtonCtx {
@@ -109,14 +109,14 @@ impl BoxedButtonCtx {
         };
         dispatch_widget_action(&action, &self.action_sender, &self.output, &self.surface);
 
-        let should_close = self
+        let should_unpin = self
             .config
-            .close_on_action
-            .unwrap_or(self.close_parent_on_action);
-        if should_close && !matches!(action, WidgetAction::CloseWidget(_)) {
+            .unpin_on_action
+            .unwrap_or(self.unpin_parent_on_action);
+        if should_unpin {
             let _ = self
                 .action_sender
-                .send(AppAction::CloseSurface(self.surface.clone()));
+                .send(AppAction::UnpinSurface(self.surface.clone()));
         }
     }
 }
@@ -257,7 +257,7 @@ pub fn init_widget(
     let action_sender = box_temp_ctx.action_sender();
     let output = box_temp_ctx.output();
     let surface = box_temp_ctx.surface();
-    let close_parent_on_action = box_temp_ctx.close_parent_on_action();
+    let unpin_parent_on_action = box_temp_ctx.unpin_parent_on_action();
 
     BoxedButtonCtx {
         config,
@@ -272,6 +272,6 @@ pub fn init_widget(
         action_sender,
         output,
         surface,
-        close_parent_on_action,
+        unpin_parent_on_action,
     }
 }

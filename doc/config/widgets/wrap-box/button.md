@@ -1,6 +1,6 @@
 # Button (Boxed Widget)
 
-A clickable button item usable inside both `wrap-box` (to build custom button-grid menus) and `dock` (`widgets-start` / `widgets-end`, e.g. to open an `app-menu` or `wrap-box` drawer).
+A clickable button item usable inside both `wrap-box` (to build custom button-grid menus) and `dock` (`widgets-start` / `widgets-end`, e.g. to open an `app-menu` or `wrap-box` drawer via `togglepin`).
 
 ```kdl
 item "button" {
@@ -12,14 +12,11 @@ item "button" {
     width 96
     height 84
     border-radius 8
-    action "toggle" "app-drawer"
+    action "togglepin" "app-drawer"
 }
 ```
 
 ## Supported `action` values
 
 - `action "exec" "<shell command>"`
-- `action "toggle" "<namespace>"`
-- `action "open" "<namespace>"`
-- `action "close" "<namespace>"`
-- `action "toggle-pin" "<namespace>"`
+- `action "togglepin" "<namespace>"`

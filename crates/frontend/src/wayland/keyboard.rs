@@ -12,5 +12,5 @@ pub struct KeyboardInputEvent {
 pub struct KeyboardOutcome {
     pub redraw: bool,
     pub consumed: bool,
-    pub close_drawer: bool,
+    pub unpin: bool,
 }

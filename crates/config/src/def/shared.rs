@@ -263,21 +263,12 @@ impl CommonSize {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WidgetAction {
     Exec(String),
-    ToggleWidget(String),
-    OpenWidget(String),
-    CloseWidget(String),
     TogglePin(String),
 }
 
 impl WidgetAction {
     pub fn parse_command(raw: &str) -> Self {
-        if let Some(ns) = raw.strip_prefix("way-edges:toggle:") {
-            Self::ToggleWidget(ns.to_string())
-        } else if let Some(ns) = raw.strip_prefix("way-edges:open:") {
-            Self::OpenWidget(ns.to_string())
-        } else if let Some(ns) = raw.strip_prefix("way-edges:close:") {
-            Self::CloseWidget(ns.to_string())
-        } else if let Some(ns) = raw.strip_prefix("way-edges:toggle-pin:") {
+        if let Some(ns) = raw.strip_prefix("way-edges:togglepin:") {
             Self::TogglePin(ns.to_string())
         } else {
             Self::Exec(raw.to_string())
@@ -314,15 +305,10 @@ impl<S: knus::traits::ErrorSpan> knus::Decode<S> for WidgetAction {
             };
             match first_str.as_ref() {
                 "exec" => Ok(Self::Exec(target.to_string())),
-                "toggle" => Ok(Self::ToggleWidget(target.to_string())),
-                "open" => Ok(Self::OpenWidget(target.to_string())),
-                "close" => Ok(Self::CloseWidget(target.to_string())),
-                "toggle-pin" => Ok(Self::TogglePin(target.to_string())),
+                "togglepin" => Ok(Self::TogglePin(target.to_string())),
                 other => Err(DecodeError::unsupported(
                     &first.literal,
-                    format!(
-                        "Unknown action kind '{other}', expected exec, toggle, open, close or toggle-pin"
-                    ),
+                    format!("Unknown action kind '{other}', expected exec or togglepin"),
                 )),
             }
         } else {
@@ -340,9 +326,7 @@ impl<'de> Deserialize<'de> for WidgetAction {
         #[serde(rename_all = "kebab-case", tag = "type", content = "target")]
         enum TaggedAction {
             Exec(String),
-            Toggle(String),
-            Open(String),
-            Close(String),
+            #[serde(rename = "togglepin")]
             TogglePin(String),
         }
 
@@ -356,9 +340,6 @@ impl<'de> Deserialize<'de> for WidgetAction {
         match ActionRepr::deserialize(deserializer)? {
             ActionRepr::Str(s) => Ok(Self::parse_command(&s)),
             ActionRepr::Tagged(TaggedAction::Exec(cmd)) => Ok(Self::Exec(cmd)),
-            ActionRepr::Tagged(TaggedAction::Toggle(ns)) => Ok(Self::ToggleWidget(ns)),
-            ActionRepr::Tagged(TaggedAction::Open(ns)) => Ok(Self::OpenWidget(ns)),
-            ActionRepr::Tagged(TaggedAction::Close(ns)) => Ok(Self::CloseWidget(ns)),
             ActionRepr::Tagged(TaggedAction::TogglePin(ns)) => Ok(Self::TogglePin(ns)),
         }
     }
@@ -374,14 +355,14 @@ impl JsonSchema for WidgetAction {
             "oneOf": [
                 {
                     "type": "string",
-                    "description": "Shell command or internal action prefix (way-edges:toggle:<ns>, way-edges:open:<ns>, way-edges:close:<ns>, way-edges:toggle-pin:<ns>)"
+                    "description": "Shell command or internal action prefix (way-edges:togglepin:<ns>)"
                 },
                 {
                     "type": "object",
                     "properties": {
                         "type": {
                             "type": "string",
-                            "enum": ["exec", "toggle", "open", "close", "toggle-pin"]
+                            "enum": ["exec", "togglepin"]
                         },
                         "target": { "type": "string" }
                     },

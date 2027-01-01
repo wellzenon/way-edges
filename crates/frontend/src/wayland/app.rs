@@ -12,7 +12,7 @@ use calloop::{
     Idle, LoopHandle, LoopSignal,
 };
 use config::def::{
-    common::{CommonConfig, MonitorSpecifier},
+    common::{CommonConfig, MonitorSpecifier, UnpinOn},
     shared::{Curve, WidgetAction},
     WidgetConf,
 };
@@ -54,25 +54,12 @@ use super::{draw::DrawCore, keyboard::KeyboardInputEvent, window_pop_state::Wind
 
 #[derive(Debug, Clone)]
 pub enum AppAction {
-    ToggleWidget {
-        namespace: String,
-        output: Option<WlOutput>,
-        source_surface: Option<WlSurface>,
-    },
-    OpenWidget {
-        namespace: String,
-        output: Option<WlOutput>,
-        source_surface: Option<WlSurface>,
-    },
-    CloseWidget {
-        namespace: String,
-        output: Option<WlOutput>,
-    },
     TogglePin {
         namespace: String,
         output: Option<WlOutput>,
+        source_surface: Option<WlSurface>,
     },
-    CloseSurface(WlSurface),
+    UnpinSurface(WlSurface),
 }
 
 pub fn dispatch_widget_action(
@@ -83,30 +70,11 @@ pub fn dispatch_widget_action(
 ) {
     match action {
         WidgetAction::Exec(cmd) => util::shell::shell_cmd_non_block(cmd.clone()),
-        WidgetAction::ToggleWidget(namespace) => {
-            let _ = sender.send(AppAction::ToggleWidget {
-                namespace: namespace.clone(),
-                output: Some(output.clone()),
-                source_surface: Some(source_surface.clone()),
-            });
-        }
-        WidgetAction::OpenWidget(namespace) => {
-            let _ = sender.send(AppAction::OpenWidget {
-                namespace: namespace.clone(),
-                output: Some(output.clone()),
-                source_surface: Some(source_surface.clone()),
-            });
-        }
-        WidgetAction::CloseWidget(namespace) => {
-            let _ = sender.send(AppAction::CloseWidget {
-                namespace: namespace.clone(),
-                output: Some(output.clone()),
-            });
-        }
         WidgetAction::TogglePin(namespace) => {
             let _ = sender.send(AppAction::TogglePin {
                 namespace: namespace.clone(),
                 output: Some(output.clone()),
+                source_surface: Some(source_surface.clone()),
             });
         }
     }
@@ -144,10 +112,7 @@ pub struct App {
 impl App {
     pub fn handle_ipc(&mut self, cmd: IPCCommand) {
         match cmd {
-            IPCCommand::TogglePin(wn) => self.toggle_pin(&wn, None),
-            IPCCommand::ToggleWidget(wn) => self.toggle_drawer(&wn, None, None),
-            IPCCommand::OpenWidget(wn) => self.open_drawer(&wn, None, None),
-            IPCCommand::CloseWidget(wn) => self.close_drawer(&wn, None),
+            IPCCommand::TogglePin(wn) => self.toggle_pin(&wn, None, None),
             IPCCommand::Exit => self.exit = true,
             IPCCommand::Reload => self.reload(),
         };
@@ -155,41 +120,22 @@ impl App {
 
     pub fn handle_action(&mut self, action: AppAction) {
         match action {
-            AppAction::ToggleWidget {
+            AppAction::TogglePin {
                 namespace,
                 output,
                 source_surface,
-            } => self.toggle_drawer(&namespace, output.as_ref(), source_surface),
-            AppAction::OpenWidget {
-                namespace,
-                output,
-                source_surface,
-            } => self.open_drawer(&namespace, output.as_ref(), source_surface),
-            AppAction::CloseWidget { namespace, output } => {
-                self.close_drawer(&namespace, output.as_ref())
-            }
-            AppAction::TogglePin { namespace, output } => {
-                self.toggle_pin(&namespace, output.as_ref())
-            }
-            AppAction::CloseSurface(surface) => {
+            } => self.toggle_pin(&namespace, output.as_ref(), source_surface),
+            AppAction::UnpinSurface(surface) => {
                 if let Some(w) = SurfaceData::from_wl(&surface).get_widget() {
-                    w.lock().unwrap().close_drawer(self);
+                    if let Ok(mut wg) = w.lock() {
+                        wg.unpin(self);
+                    }
                 }
             }
         }
     }
 
-    fn toggle_pin(&mut self, name: &str, output: Option<&WlOutput>) {
-        for w in self.widget_map.get_widgets(name) {
-            let mut wg = w.lock().unwrap();
-            if output.is_some_and(|o| &wg.output != o) {
-                continue;
-            }
-            wg.toggle_pin(self);
-        }
-    }
-
-    fn toggle_drawer(
+    fn toggle_pin(
         &mut self,
         name: &str,
         output: Option<&WlOutput>,
@@ -200,34 +146,7 @@ impl App {
                 if output.is_some_and(|o| &wg.output != o) {
                     continue;
                 }
-                wg.toggle_drawer(self, source_surface.clone());
-            }
-        }
-    }
-
-    fn open_drawer(
-        &mut self,
-        name: &str,
-        output: Option<&WlOutput>,
-        source_surface: Option<WlSurface>,
-    ) {
-        for w in self.widget_map.get_widgets(name) {
-            if let Ok(mut wg) = w.lock() {
-                if output.is_some_and(|o| &wg.output != o) {
-                    continue;
-                }
-                wg.open_drawer(self, source_surface.clone());
-            }
-        }
-    }
-
-    fn close_drawer(&mut self, name: &str, output: Option<&WlOutput>) {
-        for w in self.widget_map.get_widgets(name) {
-            if let Ok(mut wg) = w.lock() {
-                if output.is_some_and(|o| &wg.output != o) {
-                    continue;
-                }
-                wg.close_drawer(self);
+                wg.toggle_pin(self, source_surface.clone());
             }
         }
     }
@@ -370,8 +289,7 @@ pub struct Widget {
     pub start_pos: (i32, i32),
 
     pub trigger_on_hover: bool,
-    pub close_on_unfocus: bool,
-    pub close_on_escape: bool,
+    pub unpin_on: UnpinOn,
     pub keyboard_interactivity: KeyboardInteractivity,
     input_region_empty: bool,
     linked_source_surface: Option<WlSurface>,
@@ -544,7 +462,7 @@ impl Widget {
 
     fn sync_input_region(&mut self, app: &App, progress: f64) {
         let should_be_empty =
-            !self.trigger_on_hover && !self.window_pop_state.is_drawer_open() && progress <= 0.0;
+            !self.trigger_on_hover && !self.window_pop_state.pin_state && progress <= 0.0;
         if should_be_empty == self.input_region_empty {
             return;
         }
@@ -563,70 +481,74 @@ impl Widget {
         }
     }
 
-    pub fn toggle_drawer(&mut self, app: &mut App, source_surface: Option<WlSurface>) {
-        if self.window_pop_state.is_drawer_open() {
-            self.close_drawer(app);
+    fn apply_pin_transition(
+        &mut self,
+        app: &mut App,
+        pinned: bool,
+        source_surface: Option<WlSurface>,
+    ) {
+        if pinned {
+            if let Some(prev) = self.linked_source_surface.take() {
+                app.release_surface_open(&prev);
+            }
+            if let Some(src) = source_surface {
+                if src != *self.layer.wl_surface() {
+                    app.hold_surface_open(&src);
+                    self.linked_source_surface = Some(src);
+                }
+            }
+            if self.input_region_empty {
+                self.input_region_empty = false;
+                self.layer.wl_surface().set_input_region(None);
+            }
+            if self.keyboard_interactivity != KeyboardInteractivity::None {
+                self.layer
+                    .set_keyboard_interactivity(self.keyboard_interactivity);
+                self.layer.commit();
+            }
+            if self.w.on_pin_change(true) {
+                self.widget_has_update = true;
+            }
         } else {
-            self.open_drawer(app, source_surface);
-        }
-    }
-
-    pub fn open_drawer(&mut self, app: &mut App, source_surface: Option<WlSurface>) {
-        if !self.window_pop_state.open_drawer() {
-            return;
-        }
-        if let Some(prev) = self.linked_source_surface.take() {
-            app.release_surface_open(&prev);
-        }
-        if let Some(src) = source_surface {
-            if src != *self.layer.wl_surface() {
-                app.hold_surface_open(&src);
-                self.linked_source_surface = Some(src);
+            if self.keyboard_interactivity != KeyboardInteractivity::None {
+                self.layer
+                    .set_keyboard_interactivity(KeyboardInteractivity::None);
+                self.layer.commit();
+            }
+            if let Some(src) = self.linked_source_surface.take() {
+                app.release_surface_open(&src);
+            }
+            if self.w.on_pin_change(false) {
+                self.widget_has_update = true;
             }
         }
-        if self.input_region_empty {
-            self.input_region_empty = false;
-            self.layer.wl_surface().set_input_region(None);
-        }
-        if self.keyboard_interactivity != KeyboardInteractivity::None {
-            self.layer
-                .set_keyboard_interactivity(self.keyboard_interactivity);
-            self.layer.commit();
-        }
-        if self.w.on_drawer_state_change(true) {
-            self.widget_has_update = true;
-        }
         self.try_redraw(app);
     }
 
-    pub fn close_drawer(&mut self, app: &mut App) {
+    pub fn toggle_pin(&mut self, app: &mut App, source_surface: Option<WlSurface>) {
         let hovering = self.mouse_state.is_hovering();
-        if !self.window_pop_state.close_drawer(hovering) {
-            return;
+        if self.window_pop_state.toggle_pin(hovering) {
+            let pinned = self.window_pop_state.pin_state;
+            self.apply_pin_transition(app, pinned, source_surface);
         }
-        if self.keyboard_interactivity != KeyboardInteractivity::None {
-            self.layer
-                .set_keyboard_interactivity(KeyboardInteractivity::None);
-            self.layer.commit();
+    }
+
+    pub fn unpin(&mut self, app: &mut App) {
+        let hovering = self.mouse_state.is_hovering();
+        if self.window_pop_state.set_pin(false, hovering) {
+            self.apply_pin_transition(app, false, None);
         }
-        if let Some(src) = self.linked_source_surface.take() {
-            app.release_surface_open(&src);
-        }
-        if self.w.on_drawer_state_change(false) {
-            self.widget_has_update = true;
-        }
-        self.try_redraw(app);
     }
 
     pub fn on_keyboard_event(&mut self, app: &mut App, event: KeyboardInputEvent) {
         let outcome = self.w.on_keyboard_event(&event);
-        if outcome.close_drawer
+        if outcome.unpin
             || (!outcome.consumed
-                && self.close_on_escape
+                && self.unpin_on.esc
                 && event.keysym == Keysym::Escape
-                && self.window_pop_state.is_drawer_open())
+                && self.window_pop_state.pin_state)
         {
-            self.close_drawer(app);
+            self.unpin(app);
             return;
         }
         if outcome.redraw {
@@ -636,19 +558,24 @@ impl Widget {
 
     pub fn on_keyboard_focus(&mut self, app: &mut App, focused: bool) {
         let redraw = self.w.on_keyboard_focus(focused);
-        if !focused && self.close_on_unfocus && self.window_pop_state.is_drawer_open() {
-            self.close_drawer(app);
+        if focused
+            && self.unpin_on.unfocus
+            && self.window_pop_state.pin_state
+            && self.keyboard_interactivity == KeyboardInteractivity::Exclusive
+        {
+            // Focus is already acquired via Exclusive; switch to OnDemand so
+            // clicking another window triggers `wl_keyboard::leave` (unfocus).
+            self.layer
+                .set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+            self.layer.commit();
+        }
+        if !focused && self.unpin_on.unfocus && self.window_pop_state.pin_state {
+            self.unpin(app);
             return;
         }
         if redraw {
             self.on_widget_update(app);
         }
-    }
-
-    fn toggle_pin(&mut self, app: &mut App) {
-        self.window_pop_state
-            .toggle_pin(self.mouse_state.is_hovering());
-        self.try_redraw(app);
     }
     pub fn update_normal(&mut self, normal: u32, app: &mut App) {
         // IGNORING NORMAL SCALE IF FRACTIONAL SCALE IS AVAILABLE
@@ -676,7 +603,7 @@ impl Widget {
             return;
         };
 
-        let data = &mut self.mouse_state.data;
+        let hovering = self.mouse_state.data.hovering;
 
         let mut trigger_redraw = false;
         let mut do_redraw = || {
@@ -699,11 +626,11 @@ impl Widget {
 
         match event {
             MouseEvent::Release(_, key) => {
-                if self
-                    .window_pop_state
-                    .toggle_pin_with_key(key, data.hovering)
+                if self.window_pop_state.matches_pin_key(key)
+                    && self.window_pop_state.toggle_pin(hovering)
                 {
-                    do_redraw()
+                    let pinned = self.window_pop_state.pin_state;
+                    self.apply_pin_transition(app, pinned, None);
                 }
             }
             MouseEvent::Enter(_) => {
@@ -724,7 +651,7 @@ impl Widget {
             _ => {}
         }
 
-        let widget_trigger_redraw = self.w.on_mouse_event(data, event);
+        let widget_trigger_redraw = self.w.on_mouse_event(&self.mouse_state.data, event);
 
         if widget_trigger_redraw {
             self.on_widget_update(app);
@@ -1242,8 +1169,7 @@ impl<'a> WidgetBuilder<'a> {
         let draw_core = DrawCore::new(&common_config);
 
         let trigger_on_hover = common_config.trigger_on_hover;
-        let close_on_unfocus = common_config.close_on_unfocus;
-        let close_on_escape = common_config.close_on_escape;
+        let unpin_on = common_config.unpin_on;
         let keyboard_interactivity = common_config.keyboard_interactivity.to_sctk();
 
         Widget {
@@ -1258,8 +1184,7 @@ impl<'a> WidgetBuilder<'a> {
             window_pop_state,
             start_pos,
             trigger_on_hover,
-            close_on_unfocus,
-            close_on_escape,
+            unpin_on,
             keyboard_interactivity,
             input_region_empty: false,
             linked_source_surface: None,

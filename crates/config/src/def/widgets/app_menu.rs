@@ -252,10 +252,6 @@ pub struct AppMenuConfig {
     #[schemars(schema_with = "schema_color")]
     pub scrollbar_bg_color: Color,
 
-    #[knus(child, default = dt_close_on_launch(), unwrap(argument))]
-    #[serde(default = "dt_close_on_launch")]
-    pub close_on_launch: bool,
-
     #[knus(child, default = dt_clear_search_on_close(), unwrap(argument))]
     #[serde(default = "dt_clear_search_on_close")]
     pub clear_search_on_close: bool,
@@ -301,7 +297,6 @@ impl Default for AppMenuConfig {
             scrollbar_width: dt_scrollbar_width(),
             scrollbar_color: dt_scrollbar_color(),
             scrollbar_bg_color: dt_scrollbar_bg_color(),
-            close_on_launch: dt_close_on_launch(),
             clear_search_on_close: dt_clear_search_on_close(),
             terminal: None,
             search: SearchBarConfig::default(),
@@ -426,9 +421,6 @@ fn dt_scrollbar_color() -> Color {
 fn dt_scrollbar_bg_color() -> Color {
     Color::rgba(255, 255, 255, 16)
 }
-fn dt_close_on_launch() -> bool {
-    true
-}
 fn dt_clear_search_on_close() -> bool {
     true
 }
@@ -444,8 +436,9 @@ mod tests {
 app-menu {
     namespace "app-drawer"
     edge "bottom"
+    pinnable
     trigger-on-hover false
-    close-on-unfocus true
+    unpin-on "esc" "unfocus" "action"
     keyboard-interactivity "exclusive"
     columns 6
     visible-rows 4

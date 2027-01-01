@@ -25,7 +25,7 @@ pub trait WidgetContext: std::fmt::Debug {
     fn on_keyboard_focus(&mut self, _focused: bool) -> bool {
         false
     }
-    fn on_drawer_state_change(&mut self, _open: bool) -> bool {
+    fn on_pin_change(&mut self, _pinned: bool) -> bool {
         false
     }
     /// Called when a `trigger_on_hover == false` drawer finishes its close

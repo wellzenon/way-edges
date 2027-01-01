@@ -102,6 +102,7 @@ pub struct AppMenuCtx {
     icon_ping: Ping,
     action_sender: Sender<AppAction>,
     surface: WlSurface,
+    unpin_on_action: bool,
 }
 
 impl AppMenuCtx {
@@ -208,10 +209,10 @@ impl AppMenuCtx {
             return false;
         };
         launch_app(entry, self.config.terminal.as_deref());
-        if self.config.close_on_launch {
+        if self.unpin_on_action {
             let _ = self
                 .action_sender
-                .send(AppAction::CloseSurface(self.surface.clone()));
+                .send(AppAction::UnpinSurface(self.surface.clone()));
         }
         true
     }
@@ -316,17 +317,13 @@ impl WidgetContext for AppMenuCtx {
     fn on_keyboard_event(&mut self, event: &KeyboardInputEvent) -> KeyboardOutcome {
         self.sync_catalog();
         match event.keysym {
-            Keysym::Escape => KeyboardOutcome {
-                redraw: false,
-                consumed: true,
-                close_drawer: true,
-            },
+            Keysym::Escape => KeyboardOutcome::default(),
             Keysym::Return | Keysym::KP_Enter => {
                 let launched = self.launch_selected(self.selected);
                 KeyboardOutcome {
                     redraw: launched,
                     consumed: true,
-                    close_drawer: false,
+                    unpin: false,
                 }
             }
             Keysym::Left | Keysym::ISO_Left_Tab => {
@@ -345,7 +342,7 @@ impl WidgetContext for AppMenuCtx {
                 KeyboardOutcome {
                     redraw: true,
                     consumed: true,
-                    close_drawer: false,
+                    unpin: false,
                 }
             }
             Keysym::Right | Keysym::Tab => {
@@ -364,7 +361,7 @@ impl WidgetContext for AppMenuCtx {
                 KeyboardOutcome {
                     redraw: true,
                     consumed: true,
-                    close_drawer: false,
+                    unpin: false,
                 }
             }
             Keysym::Up => {
@@ -383,7 +380,7 @@ impl WidgetContext for AppMenuCtx {
                 KeyboardOutcome {
                     redraw: true,
                     consumed: true,
-                    close_drawer: false,
+                    unpin: false,
                 }
             }
             Keysym::Down => {
@@ -402,7 +399,7 @@ impl WidgetContext for AppMenuCtx {
                 KeyboardOutcome {
                     redraw: true,
                     consumed: true,
-                    close_drawer: false,
+                    unpin: false,
                 }
             }
             Keysym::BackSpace => {
@@ -410,7 +407,7 @@ impl WidgetContext for AppMenuCtx {
                     return KeyboardOutcome {
                         redraw: false,
                         consumed: true,
-                        close_drawer: false,
+                        unpin: false,
                     };
                 }
                 if event.modifiers.ctrl {
@@ -428,7 +425,7 @@ impl WidgetContext for AppMenuCtx {
                 KeyboardOutcome {
                     redraw: true,
                     consumed: true,
-                    close_drawer: false,
+                    unpin: false,
                 }
             }
             Keysym::u if event.modifiers.ctrl => {
@@ -439,13 +436,13 @@ impl WidgetContext for AppMenuCtx {
                     return KeyboardOutcome {
                         redraw: true,
                         consumed: true,
-                        close_drawer: false,
+                        unpin: false,
                     };
                 }
                 KeyboardOutcome {
                     redraw: false,
                     consumed: true,
-                    close_drawer: false,
+                    unpin: false,
                 }
             }
             Keysym::w if event.modifiers.ctrl => {
@@ -461,13 +458,13 @@ impl WidgetContext for AppMenuCtx {
                     return KeyboardOutcome {
                         redraw: true,
                         consumed: true,
-                        close_drawer: false,
+                        unpin: false,
                     };
                 }
                 KeyboardOutcome {
                     redraw: false,
                     consumed: true,
-                    close_drawer: false,
+                    unpin: false,
                 }
             }
             _ => {
@@ -482,7 +479,7 @@ impl WidgetContext for AppMenuCtx {
                             return KeyboardOutcome {
                                 redraw: true,
                                 consumed: true,
-                                close_drawer: false,
+                                unpin: false,
                             };
                         }
                     }
@@ -501,8 +498,8 @@ impl WidgetContext for AppMenuCtx {
         }
     }
 
-    fn on_drawer_state_change(&mut self, open: bool) -> bool {
-        if !open {
+    fn on_pin_change(&mut self, pinned: bool) -> bool {
+        if !pinned {
             let changed = self.hovered.take().is_some() || self.pressed_item.take().is_some();
             return changed;
         }
@@ -569,6 +566,7 @@ pub fn init_widget(builder: &mut WidgetBuilder, config: AppMenuConfig) -> impl W
         icon_ping,
         action_sender: builder.app.action_sender.clone(),
         surface: builder.layer.wl_surface().clone(),
+        unpin_on_action: builder.common_config.unpin_on.action,
     }
 }
 

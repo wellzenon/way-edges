@@ -141,7 +141,7 @@ pub struct BoxedButtonConfig {
 
     #[knus(child, default, unwrap(argument))]
     #[serde(default)]
-    pub close_on_action: Option<bool>,
+    pub unpin_on_action: Option<bool>,
 }
 
 fn dt_icon_size() -> f64 {
@@ -203,9 +203,9 @@ mod tests {
 wrap-box {
     namespace "power-menu"
     edge "bottom"
+    pinnable
     trigger-on-hover false
-    close-on-unfocus true
-    close-on-action true
+    unpin-on "esc" "unfocus" "action"
     keyboard-interactivity "exclusive"
     item "button" {
         index 0 0
@@ -218,8 +218,8 @@ wrap-box {
     item "button" {
         index 0 1
         icon "view-app-grid"
-        action "toggle" "app-drawer"
-        close-on-action false
+        action "togglepin" "app-drawer"
+        unpin-on-action false
     }
 }
 "##;
@@ -228,8 +228,9 @@ wrap-box {
             panic!("Expected WrapBox");
         };
         assert!(!wb.common.trigger_on_hover);
-        assert!(wb.common.close_on_unfocus);
-        assert!(wb.widget.close_on_action);
+        assert!(wb.common.unpin_on.esc);
+        assert!(wb.common.unpin_on.unfocus);
+        assert!(wb.common.unpin_on.action);
         assert_eq!(wb.widget.items.len(), 2);
         let BoxedWidget::Button(b0) = &wb.widget.items[0].widget else {
             panic!("Expected Button");
@@ -242,22 +243,23 @@ wrap-box {
         };
         assert_eq!(
             b1.action,
-            Some(WidgetAction::ToggleWidget("app-drawer".into()))
+            Some(WidgetAction::TogglePin("app-drawer".into()))
         );
-        assert_eq!(b1.close_on_action, Some(false));
+        assert_eq!(b1.unpin_on_action, Some(false));
 
         let json = r##"{
             "widgets": [{
                 "type": "wrap-box",
                 "namespace": "power-menu",
                 "edge": "bottom",
+                "pinnable": true,
                 "trigger-on-hover": false,
-                "close-on-action": true,
+                "unpin-on": ["esc", "unfocus", "action"],
                 "items": [{
                     "type": "button",
                     "index": [0, 0],
                     "label": "Apps",
-                    "action": {"type": "toggle", "target": "app-drawer"}
+                    "action": {"type": "togglepin", "target": "app-drawer"}
                 }]
             }]
         }"##;
@@ -265,12 +267,13 @@ wrap-box {
         let WidgetConf::WrapBox(wb_json) = &root_json.widgets[0] else {
             panic!("Expected WrapBox");
         };
+        assert!(wb_json.common.unpin_on.action);
         let BoxedWidget::Button(btn) = &wb_json.widget.items[0].widget else {
             panic!("Expected Button");
         };
         assert_eq!(
             btn.action,
-            Some(WidgetAction::ToggleWidget("app-drawer".into()))
+            Some(WidgetAction::TogglePin("app-drawer".into()))
         );
     }
 }

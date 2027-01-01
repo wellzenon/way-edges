@@ -4,7 +4,7 @@ use crate::{
     wayland::app::WidgetBuilder,
     widgets::boxed::{
         grid::{builder::GrideBoxBuilder, GridBox},
-        init_boxed_widget_with_options, BoxedWidgetCtxRc, BoxedWidgetGrid, BoxedWidgetRouter,
+        init_boxed_widget, BoxedWidgetCtxRc, BoxedWidgetGrid, BoxedWidgetRouter,
     },
 };
 use config::def::widgets::wrapbox::BoxConfig;
@@ -60,12 +60,10 @@ pub fn init_widget(builder: &mut WidgetBuilder, w_conf: BoxConfig) -> impl Widge
 
 fn init_boxed_widgets(window: &mut WidgetBuilder, mut box_conf: BoxConfig) -> BoxedWidgetGrid {
     let mut builder = GrideBoxBuilder::<BoxedWidgetCtxRc>::new();
-    let close_on_action = box_conf.close_on_action;
     let ws = std::mem::take(&mut box_conf.items);
 
     ws.into_iter().for_each(|w| {
-        let boxed_widget_context =
-            init_boxed_widget_with_options(window, w.widget, close_on_action);
+        let boxed_widget_context = init_boxed_widget(window, w.widget);
         builder.add(boxed_widget_context, (w.index[0], w.index[1]));
     });
 

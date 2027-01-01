@@ -12,7 +12,6 @@ pub struct WindowPopState {
     pin_key: u32,
     pub trigger_on_hover: bool,
     pub pin_state: bool,
-    pub drawer_open: bool,
     pub external_hold_count: usize,
     pub hide_delay: Duration,
     pub pop_state: Option<Rc<()>>,
@@ -29,48 +28,18 @@ impl WindowPopState {
         Self {
             trigger_on_hover,
             pin_state: false,
-            drawer_open: false,
             external_hold_count: 0,
             hide_delay: Duration::ZERO,
             pop_state: None,
             pop_animation: ani,
             pin_key,
-            pinnale,
+            // Widgets that cannot open on hover must always be pinnable via `togglepin`.
+            pinnale: pinnale || !trigger_on_hover,
             pin_with_key,
         }
     }
     pub fn is_held_open(&self) -> bool {
-        self.pin_state || self.drawer_open || self.external_hold_count > 0
-    }
-    pub fn is_drawer_open(&self) -> bool {
-        self.drawer_open
-    }
-    pub fn open_drawer(&mut self) -> bool {
-        self.invalidate_pop();
-        if self.drawer_open {
-            return false;
-        }
-        self.drawer_open = true;
-        self.pop_animation
-            .borrow_mut()
-            .set_direction(ToggleDirection::Forward);
-        true
-    }
-    pub fn close_drawer(&mut self, is_hovering: bool) -> bool {
-        self.invalidate_pop();
-        if !self.drawer_open {
-            return false;
-        }
-        self.drawer_open = false;
-        if !self.pin_state
-            && self.external_hold_count == 0
-            && !(self.trigger_on_hover && is_hovering)
-        {
-            self.pop_animation
-                .borrow_mut()
-                .set_direction(ToggleDirection::Backward);
-        }
-        true
+        self.pin_state || self.external_hold_count > 0
     }
     pub fn hold_external(&mut self) {
         self.invalidate_pop();
@@ -81,7 +50,7 @@ impl WindowPopState {
     }
     pub fn release_external(&mut self, is_hovering: bool) -> Option<(Duration, Weak<()>)> {
         self.external_hold_count = self.external_hold_count.saturating_sub(1);
-        if self.is_held_open() || is_hovering {
+        if self.is_held_open() || (self.trigger_on_hover && is_hovering) {
             return None;
         }
         self.defer_leave()
@@ -125,26 +94,34 @@ impl WindowPopState {
         true
     }
 
-    pub fn toggle_pin(&mut self, is_hovering: bool) {
-        if !self.pinnale {
-            return;
+    /// Sets `pin_state` to `pinned` if pinnable and changed, returning `true` when state changed.
+    pub fn set_pin(&mut self, pinned: bool, is_hovering: bool) -> bool {
+        if !self.pinnale || self.pin_state == pinned {
+            return false;
         }
 
         self.invalidate_pop();
-        let state = !self.pin_state;
-        self.pin_state = state;
-        if is_hovering || self.drawer_open || self.external_hold_count > 0 {
-            return;
+        self.pin_state = pinned;
+        if pinned {
+            self.pop_animation
+                .borrow_mut()
+                .set_direction(ToggleDirection::Forward);
+        } else if self.external_hold_count == 0 && !(self.trigger_on_hover && is_hovering) {
+            self.pop_animation
+                .borrow_mut()
+                .set_direction(ToggleDirection::Backward);
         }
-        self.pop_animation.borrow_mut().set_direction(state.into());
-    }
-    pub fn toggle_pin_with_key(&mut self, key: u32, is_hovering: bool) -> bool {
-        if !self.pin_with_key || key != self.pin_key {
-            return false;
-        }
-        self.toggle_pin(is_hovering);
         true
     }
+
+    pub fn toggle_pin(&mut self, is_hovering: bool) -> bool {
+        self.set_pin(!self.pin_state, is_hovering)
+    }
+
+    pub fn matches_pin_key(&self, key: u32) -> bool {
+        self.pin_with_key && key == self.pin_key
+    }
+
     pub fn enter(&mut self) {
         self.invalidate_pop();
         if self.is_held_open() {
@@ -225,7 +202,7 @@ mod tests {
             ToggleDirection::Forward
         );
         let (_, guard) = state.defer_leave().unwrap();
-        state.toggle_pin(false);
+        assert!(state.toggle_pin(false));
         assert!(!state.complete_pop_timeout(&guard, false));
         assert!(state.pin_state);
         assert!(state.defer_leave().is_none());
@@ -258,32 +235,32 @@ mod tests {
     }
 
     #[test]
-    fn drawer_and_external_hold_lifecycle() {
+    fn pin_and_external_hold_lifecycle_for_non_hover_widget() {
         let animation =
             ToggleAnimation::new(Duration::from_millis(200), Curve::EaseCubic).make_rc();
+        // `trigger_on_hover == false` implicitly makes the widget pinnable.
         let mut state = WindowPopState::new(animation, false, false, 274, false);
 
-        assert!(!state.is_drawer_open());
-        assert!(state.open_drawer());
-        assert!(!state.open_drawer());
-        assert!(state.is_drawer_open());
+        assert!(!state.pin_state);
+        assert!(state.toggle_pin(false));
+        assert!(state.pin_state);
         assert_eq!(
             state.pop_animation.borrow().direction,
             ToggleDirection::Forward
         );
 
-        // External hold keeps widget open even after close_drawer.
+        // External hold keeps widget open even after unpinning.
         state.hold_external();
-        assert!(state.close_drawer(false));
-        assert!(!state.is_drawer_open());
+        assert!(state.set_pin(false, true));
+        assert!(!state.pin_state);
         assert!(state.is_held_open());
         assert_eq!(
             state.pop_animation.borrow().direction,
             ToggleDirection::Forward
         );
 
-        // Releasing the external hold hides immediately when hide_delay == 0.
-        assert!(state.release_external(false).is_none());
+        // Releasing external hold hides immediately even if pointer was over non-hover widget.
+        assert!(state.release_external(true).is_none());
         assert!(!state.is_held_open());
         assert_eq!(
             state.pop_animation.borrow().direction,

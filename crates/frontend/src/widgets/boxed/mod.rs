@@ -21,15 +21,16 @@ pub use box_traits::{
 pub use router::{BoxedWidgetRouter, RouteOutcome};
 
 pub fn init_boxed_widget(window: &mut WidgetBuilder, widget: BoxedWidgetConf) -> BoxedWidgetCtxRc {
-    init_boxed_widget_with_options(window, widget, false)
+    let unpin_on_action = window.common_config.unpin_on.action;
+    init_boxed_widget_with_options(window, widget, unpin_on_action)
 }
 
 pub fn init_boxed_widget_with_options(
     window: &mut WidgetBuilder,
     widget: BoxedWidgetConf,
-    close_parent_on_action: bool,
+    unpin_parent_on_action: bool,
 ) -> BoxedWidgetCtxRc {
-    let mut box_temporary_ctx = BoxTemporaryCtx::new(window, close_parent_on_action);
+    let mut box_temporary_ctx = BoxTemporaryCtx::new(window, unpin_parent_on_action);
 
     let boxed_widget_context = match widget {
         BoxedWidgetConf::Button(button_config) => {
@@ -57,16 +58,16 @@ pub(crate) struct BoxTemporaryCtx<'a, 'b> {
     builder: &'a mut WidgetBuilder<'b>,
     animation_list: AnimationList,
     has_update: Rc<Cell<bool>>,
-    close_parent_on_action: bool,
+    unpin_parent_on_action: bool,
 }
 
 impl<'a, 'b> BoxTemporaryCtx<'a, 'b> {
-    fn new(builder: &'a mut WidgetBuilder<'b>, close_parent_on_action: bool) -> Self {
+    fn new(builder: &'a mut WidgetBuilder<'b>, unpin_parent_on_action: bool) -> Self {
         Self {
             builder,
             animation_list: AnimationList::new(),
             has_update: Rc::new(Cell::new(true)),
-            close_parent_on_action,
+            unpin_parent_on_action,
         }
     }
 
@@ -82,8 +83,8 @@ impl<'a, 'b> BoxTemporaryCtx<'a, 'b> {
         self.builder.layer.wl_surface().clone()
     }
 
-    pub(crate) fn close_parent_on_action(&self) -> bool {
-        self.close_parent_on_action
+    pub(crate) fn unpin_parent_on_action(&self) -> bool {
+        self.unpin_parent_on_action
     }
 
     pub(crate) fn new_animation(&mut self, time_cost: u64, curve: Curve) -> ToggleAnimationRc {

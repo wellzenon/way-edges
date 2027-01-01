@@ -62,18 +62,6 @@
           "type": "boolean",
           "default": true
         },
-        "close-on-escape": {
-          "type": "boolean",
-          "default": true
-        },
-        "close-on-launch": {
-          "type": "boolean",
-          "default": true
-        },
-        "close-on-unfocus": {
-          "type": "boolean",
-          "default": false
-        },
         "color": {
           "type": "string",
           "default": "#00000000"
@@ -279,6 +267,9 @@
           "type": "boolean",
           "default": true
         },
+        "unpin-on": {
+          "$ref": "#/$defs/UnpinOn"
+        },
         "visible-rows": {
           "type": "integer",
           "format": "uint",
@@ -326,13 +317,6 @@
               "type": "number",
               "format": "double",
               "default": 1.0
-            },
-            "close-on-action": {
-              "type": [
-                "boolean",
-                "null"
-              ],
-              "default": null
             },
             "event-map": {
               "$ref": "#/$defs/KeyEventMap"
@@ -433,6 +417,13 @@
             "type": {
               "type": "string",
               "const": "button"
+            },
+            "unpin-on-action": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "default": null
             },
             "width": {
               "type": [
@@ -705,13 +696,6 @@
               "format": "double",
               "default": 1.0
             },
-            "close-on-action": {
-              "type": [
-                "boolean",
-                "null"
-              ],
-              "default": null
-            },
             "event-map": {
               "$ref": "#/$defs/KeyEventMap"
             },
@@ -811,6 +795,13 @@
             "type": {
               "type": "string",
               "const": "button"
+            },
+            "unpin-on-action": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "default": null
             },
             "width": {
               "type": [
@@ -1042,14 +1033,6 @@
           "format": "int32",
           "default": 3
         },
-        "close-on-escape": {
-          "type": "boolean",
-          "default": true
-        },
-        "close-on-unfocus": {
-          "type": "boolean",
-          "default": false
-        },
         "color": {
           "type": "string",
           "default": "#00000000"
@@ -1149,6 +1132,9 @@
         },
         "type": {
           "const": "btn"
+        },
+        "unpin-on": {
+          "$ref": "#/$defs/UnpinOn"
         }
       },
       "required": [
@@ -1185,14 +1171,6 @@
           "type": "number",
           "format": "double",
           "default": 0.0
-        },
-        "close-on-escape": {
-          "type": "boolean",
-          "default": true
-        },
-        "close-on-unfocus": {
-          "type": "boolean",
-          "default": false
         },
         "color": {
           "type": "string",
@@ -1312,6 +1290,9 @@
         "trigger-on-hover": {
           "type": "boolean",
           "default": true
+        },
+        "unpin-on": {
+          "$ref": "#/$defs/UnpinOn"
         },
         "widgets-end": {
           "$ref": "#/$defs/DockWidgetSection"
@@ -2010,14 +1991,6 @@
           "format": "int32",
           "default": 3
         },
-        "close-on-escape": {
-          "type": "boolean",
-          "default": true
-        },
-        "close-on-unfocus": {
-          "type": "boolean",
-          "default": false
-        },
         "edge": {
           "type": "string",
           "enum": [
@@ -2143,6 +2116,9 @@
         },
         "type": {
           "const": "slider"
+        },
+        "unpin-on": {
+          "$ref": "#/$defs/UnpinOn"
         }
       },
       "required": [
@@ -2208,10 +2184,35 @@
         }
       ]
     },
+    "UnpinOn": {
+      "default": "never",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "never",
+            "esc",
+            "unfocus",
+            "action"
+          ]
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "esc",
+              "unfocus",
+              "action"
+            ]
+          }
+        }
+      ]
+    },
     "WidgetAction": {
       "oneOf": [
         {
-          "description": "Shell command or internal action prefix (way-edges:toggle:<ns>, way-edges:open:<ns>, way-edges:close:<ns>, way-edges:toggle-pin:<ns>)",
+          "description": "Shell command or internal action prefix (way-edges:togglepin:<ns>)",
           "type": "string"
         },
         {
@@ -2224,10 +2225,7 @@
               "type": "string",
               "enum": [
                 "exec",
-                "toggle",
-                "open",
-                "close",
-                "toggle-pin"
+                "togglepin"
               ]
             }
           },
@@ -2481,14 +2479,6 @@
           "format": "int32",
           "default": null
         },
-        "close-on-escape": {
-          "type": "boolean",
-          "default": true
-        },
-        "close-on-unfocus": {
-          "type": "boolean",
-          "default": false
-        },
         "default-color": {
           "type": "string",
           "default": "#00000000"
@@ -2626,6 +2616,9 @@
         "type": {
           "const": "workspace"
         },
+        "unpin-on": {
+          "$ref": "#/$defs/UnpinOn"
+        },
         "workspace-animation-curve": {
           "$ref": "#/$defs/Curve"
         },
@@ -2758,18 +2751,6 @@
         "animation-curve": {
           "$ref": "#/$defs/Curve"
         },
-        "close-on-action": {
-          "type": "boolean",
-          "default": false
-        },
-        "close-on-escape": {
-          "type": "boolean",
-          "default": true
-        },
-        "close-on-unfocus": {
-          "type": "boolean",
-          "default": false
-        },
         "edge": {
           "type": "string",
           "enum": [
@@ -2870,6 +2851,9 @@
         },
         "type": {
           "const": "wrap-box"
+        },
+        "unpin-on": {
+          "$ref": "#/$defs/UnpinOn"
         }
       },
       "required": [

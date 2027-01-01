@@ -62,30 +62,6 @@ pub enum Command {
         namespace: String,
     },
 
-    /// toggle a drawer widget with the given namespace
-    #[command(name = "toggle")]
-    Toggle {
-        /// `namespace` of the widget in the configuration
-        #[clap(add = ArgValueCompleter::new(complete_widget_name))]
-        namespace: String,
-    },
-
-    /// open a drawer widget with the given namespace
-    #[command(name = "open")]
-    Open {
-        /// `namespace` of the widget in the configuration
-        #[clap(add = ArgValueCompleter::new(complete_widget_name))]
-        namespace: String,
-    },
-
-    /// close a drawer widget with the given namespace
-    #[command(name = "close")]
-    Close {
-        /// `namespace` of the widget in the configuration
-        #[clap(add = ArgValueCompleter::new(complete_widget_name))]
-        namespace: String,
-    },
-
     /// reload widget configuration
     #[command(name = "reload")]
     Reload,
@@ -101,9 +77,6 @@ impl Command {
             Self::TogglePin { namespace } => {
                 (ipc::IPC_COMMAND_TOGGLE_PIN, vec![namespace.to_string()])
             }
-            Self::Toggle { namespace } => (ipc::IPC_COMMAND_TOGGLE, vec![namespace.to_string()]),
-            Self::Open { namespace } => (ipc::IPC_COMMAND_OPEN, vec![namespace.to_string()]),
-            Self::Close { namespace } => (ipc::IPC_COMMAND_CLOSE, vec![namespace.to_string()]),
             Self::Reload => (ipc::IPC_COMMAND_RELOAD, vec![]),
             _ => {
                 return;
