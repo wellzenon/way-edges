@@ -260,6 +260,139 @@ impl CommonSize {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WidgetAction {
+    Exec(String),
+    ToggleWidget(String),
+    OpenWidget(String),
+    CloseWidget(String),
+    TogglePin(String),
+}
+
+impl WidgetAction {
+    pub fn parse_command(raw: &str) -> Self {
+        if let Some(ns) = raw.strip_prefix("way-edges:toggle:") {
+            Self::ToggleWidget(ns.to_string())
+        } else if let Some(ns) = raw.strip_prefix("way-edges:open:") {
+            Self::OpenWidget(ns.to_string())
+        } else if let Some(ns) = raw.strip_prefix("way-edges:close:") {
+            Self::CloseWidget(ns.to_string())
+        } else if let Some(ns) = raw.strip_prefix("way-edges:toggle-pin:") {
+            Self::TogglePin(ns.to_string())
+        } else {
+            Self::Exec(raw.to_string())
+        }
+    }
+}
+
+impl<S: knus::traits::ErrorSpan> knus::Decode<S> for WidgetAction {
+    fn decode_node(
+        node: &knus::ast::SpannedNode<S>,
+        _ctx: &mut knus::decode::Context<S>,
+    ) -> Result<Self, DecodeError<S>> {
+        let mut args = node.arguments.iter();
+        let first = args.next().ok_or_else(|| {
+            DecodeError::unexpected(
+                &node.node_name,
+                "action kind or command",
+                "Expected action arguments",
+            )
+        })?;
+        let knus::ast::Literal::String(first_str) = first.literal.deref() else {
+            return Err(DecodeError::unsupported(
+                &first.literal,
+                "Expected a string literal for action",
+            ));
+        };
+
+        if let Some(second) = args.next() {
+            let knus::ast::Literal::String(target) = second.literal.deref() else {
+                return Err(DecodeError::unsupported(
+                    &second.literal,
+                    "Expected a string literal for action target",
+                ));
+            };
+            match first_str.as_ref() {
+                "exec" => Ok(Self::Exec(target.to_string())),
+                "toggle-widget" => Ok(Self::ToggleWidget(target.to_string())),
+                "open-widget" => Ok(Self::OpenWidget(target.to_string())),
+                "close-widget" => Ok(Self::CloseWidget(target.to_string())),
+                "toggle-pin" => Ok(Self::TogglePin(target.to_string())),
+                other => Err(DecodeError::unsupported(
+                    &first.literal,
+                    format!(
+                        "Unknown action kind '{other}', expected exec, toggle-widget, open-widget, close-widget or toggle-pin"
+                    ),
+                )),
+            }
+        } else {
+            Ok(Self::parse_command(first_str))
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for WidgetAction {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "kebab-case", tag = "type", content = "target")]
+        enum TaggedAction {
+            Exec(String),
+            ToggleWidget(String),
+            OpenWidget(String),
+            CloseWidget(String),
+            TogglePin(String),
+        }
+
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum ActionRepr {
+            Str(String),
+            Tagged(TaggedAction),
+        }
+
+        match ActionRepr::deserialize(deserializer)? {
+            ActionRepr::Str(s) => Ok(Self::parse_command(&s)),
+            ActionRepr::Tagged(TaggedAction::Exec(cmd)) => Ok(Self::Exec(cmd)),
+            ActionRepr::Tagged(TaggedAction::ToggleWidget(ns)) => Ok(Self::ToggleWidget(ns)),
+            ActionRepr::Tagged(TaggedAction::OpenWidget(ns)) => Ok(Self::OpenWidget(ns)),
+            ActionRepr::Tagged(TaggedAction::CloseWidget(ns)) => Ok(Self::CloseWidget(ns)),
+            ActionRepr::Tagged(TaggedAction::TogglePin(ns)) => Ok(Self::TogglePin(ns)),
+        }
+    }
+}
+
+impl JsonSchema for WidgetAction {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("WidgetAction")
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        json_schema!({
+            "oneOf": [
+                {
+                    "type": "string",
+                    "description": "Shell command or internal action prefix (way-edges:toggle:<ns>, way-edges:open:<ns>, way-edges:close:<ns>, way-edges:toggle-pin:<ns>)"
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["exec", "toggle-widget", "open-widget", "close-widget", "toggle-pin"]
+                        },
+                        "target": { "type": "string" }
+                    },
+                    "required": ["type", "target"],
+                    "additionalProperties": false
+                }
+            ]
+        })
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct KeyEventMap(HashMap<u32, String>);
 impl KeyEventMap {
@@ -268,6 +401,10 @@ impl KeyEventMap {
             // PERF: SHOULE THIS BE USE OF CLONING???
             shell_cmd_non_block(cmd.clone());
         }
+    }
+
+    pub fn get_action(&self, k: u32) -> Option<WidgetAction> {
+        self.0.get(&k).map(|cmd| WidgetAction::parse_command(cmd))
     }
 }
 impl Deref for KeyEventMap {

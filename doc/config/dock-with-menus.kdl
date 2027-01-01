@@ -1,0 +1,124 @@
+dock {
+    namespace "main-dock"
+    edge "bottom"
+    monitor "*"
+    pinnable
+    ignore-exclusive
+    color "#10141bee"
+    border-radius 8
+    extra-trigger-size 3
+    pop-duration 1500
+
+    widgets-start {
+        item "button" {
+            icon "view-app-grid-symbolic"
+            icon-fallback "⊞"
+            icon-size 26
+            width 44
+            height 44
+            border-radius 8
+            action "toggle-widget" "app-drawer"
+        }
+    }
+
+    widgets-end {
+        item "button" {
+            icon "system-shutdown-symbolic"
+            icon-fallback "⏻"
+            icon-size 24
+            width 44
+            height 44
+            border-radius 8
+            action "toggle-widget" "power-menu"
+        }
+    }
+}
+
+app-menu {
+    namespace "app-drawer"
+    edge "bottom"
+    monitor "*"
+    margins {
+        bottom 84
+    }
+    trigger-on-hover false
+    close-on-unfocus true
+    close-on-escape true
+    keyboard-interactivity "exclusive"
+    columns 5
+    visible-rows 4
+    cell-width 112
+    cell-height 96
+    icon-size 48
+    icon-fallback "?"
+    close-on-launch true
+    clear-search-on-close true
+    search {
+        placeholder "Search applications..."
+        position "top"
+    }
+}
+
+wrap-box {
+    namespace "power-menu"
+    edge "bottom"
+    position "right"
+    monitor "*"
+    margins {
+        bottom 84
+        right 16
+    }
+    trigger-on-hover false
+    close-on-unfocus true
+    close-on-escape true
+    close-on-action true
+    keyboard-interactivity "exclusive"
+    gap 8
+    outlook "board" {
+        color "#10141bee"
+        border-radius 12
+        margins {
+            left 10
+            right 10
+            top 10
+            bottom 10
+        }
+    }
+
+    item "button" {
+        index 0 0
+        icon "system-lock-screen-symbolic"
+        icon-fallback "🔒"
+        label "Lock"
+        width 96
+        height 84
+        action "exec" "swaylock"
+    }
+    item "button" {
+        index 0 1
+        icon "weather-clear-night-symbolic"
+        icon-fallback "🌙"
+        label "Suspend"
+        width 96
+        height 84
+        action "exec" "systemctl suspend"
+    }
+    item "button" {
+        index 1 0
+        icon "system-reboot-symbolic"
+        icon-fallback "↻"
+        label "Reboot"
+        width 96
+        height 84
+        action "exec" "systemctl reboot"
+    }
+    item "button" {
+        index 1 1
+        icon "system-shutdown-symbolic"
+        icon-fallback "⏻"
+        label "Shutdown"
+        width 96
+        height 84
+        action "exec" "systemctl poweroff"
+    }
+}

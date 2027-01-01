@@ -5,11 +5,14 @@ mod widgets;
 
 use std::{cell::Cell, rc::Rc};
 
+use calloop::channel::Sender;
 use config::def::{shared::Curve, widgets::boxed::BoxedWidget as BoxedWidgetConf};
+use smithay_client_toolkit::shell::WaylandSurface;
+use wayland_client::protocol::{wl_output::WlOutput, wl_surface::WlSurface};
 
 use crate::{
     animation::{AnimationList, ToggleAnimationRc},
-    wayland::app::{App, WidgetBuilder},
+    wayland::app::{App, AppAction, WidgetBuilder},
 };
 
 pub use box_traits::{
@@ -18,9 +21,21 @@ pub use box_traits::{
 pub use router::{BoxedWidgetRouter, RouteOutcome};
 
 pub fn init_boxed_widget(window: &mut WidgetBuilder, widget: BoxedWidgetConf) -> BoxedWidgetCtxRc {
-    let mut box_temporary_ctx = BoxTemporaryCtx::new(window);
+    init_boxed_widget_with_options(window, widget, false)
+}
+
+pub fn init_boxed_widget_with_options(
+    window: &mut WidgetBuilder,
+    widget: BoxedWidgetConf,
+    close_parent_on_action: bool,
+) -> BoxedWidgetCtxRc {
+    let mut box_temporary_ctx = BoxTemporaryCtx::new(window, close_parent_on_action);
 
     let boxed_widget_context = match widget {
+        BoxedWidgetConf::Button(button_config) => {
+            let w = widgets::button::init_widget(&mut box_temporary_ctx, button_config);
+            box_temporary_ctx.to_boxed_widget_ctx(w)
+        }
         BoxedWidgetConf::Text(text_config) => {
             let w = widgets::text::init_text(&mut box_temporary_ctx, text_config);
             box_temporary_ctx.to_boxed_widget_ctx(w)
@@ -42,15 +57,33 @@ pub(crate) struct BoxTemporaryCtx<'a, 'b> {
     builder: &'a mut WidgetBuilder<'b>,
     animation_list: AnimationList,
     has_update: Rc<Cell<bool>>,
+    close_parent_on_action: bool,
 }
 
 impl<'a, 'b> BoxTemporaryCtx<'a, 'b> {
-    fn new(builder: &'a mut WidgetBuilder<'b>) -> Self {
+    fn new(builder: &'a mut WidgetBuilder<'b>, close_parent_on_action: bool) -> Self {
         Self {
             builder,
             animation_list: AnimationList::new(),
             has_update: Rc::new(Cell::new(true)),
+            close_parent_on_action,
         }
+    }
+
+    pub(crate) fn action_sender(&self) -> Sender<AppAction> {
+        self.builder.app.action_sender.clone()
+    }
+
+    pub(crate) fn output(&self) -> WlOutput {
+        self.builder.output.clone()
+    }
+
+    pub(crate) fn surface(&self) -> WlSurface {
+        self.builder.layer.wl_surface().clone()
+    }
+
+    pub(crate) fn close_parent_on_action(&self) -> bool {
+        self.close_parent_on_action
     }
 
     pub(crate) fn new_animation(&mut self, time_cost: u64, curve: Curve) -> ToggleAnimationRc {

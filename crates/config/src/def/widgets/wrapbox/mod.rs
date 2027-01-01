@@ -159,6 +159,9 @@ pub struct BoxConfig {
     #[knus(child, default, unwrap(argument))]
     #[serde(default)]
     pub align: Align,
+    #[knus(child, default, unwrap(argument))]
+    #[serde(default)]
+    pub close_on_action: bool,
     #[knus(children(name = "item"), default)]
     #[serde(default)]
     pub items: Vec<BoxedWidgetConfig>,

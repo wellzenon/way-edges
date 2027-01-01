@@ -1,4 +1,6 @@
-use crate::ipc::{get_ipc_sock, IPC_COMMAND_RELOAD};
+use crate::ipc::{
+    get_ipc_sock, IPC_COMMAND_CLOSE, IPC_COMMAND_OPEN, IPC_COMMAND_RELOAD, IPC_COMMAND_TOGGLE,
+};
 use crate::runtime::get_backend_runtime_handle;
 
 use super::{CommandBody, IPCCommand};
@@ -42,6 +44,15 @@ fn deal_stream_in_background(stream: UnixStream, sender: Sender<IPCCommand>) {
         let ipc = match command_body.command.as_str() {
             IPC_COMMAND_TOGGLE_PIN => {
                 IPCCommand::TogglePin(command_body.args.first().ok_or("No widget name")?.clone())
+            }
+            IPC_COMMAND_TOGGLE => {
+                IPCCommand::ToggleWidget(command_body.args.first().ok_or("No widget name")?.clone())
+            }
+            IPC_COMMAND_OPEN => {
+                IPCCommand::OpenWidget(command_body.args.first().ok_or("No widget name")?.clone())
+            }
+            IPC_COMMAND_CLOSE => {
+                IPCCommand::CloseWidget(command_body.args.first().ok_or("No widget name")?.clone())
             }
             IPC_COMMAND_QUIT => IPCCommand::Exit,
             IPC_COMMAND_RELOAD => IPCCommand::Reload,

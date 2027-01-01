@@ -83,18 +83,16 @@ fn draw_dashed_placeholder(
         return;
     }
 
-    let radius = config.windows.border_radius.max(config.border_radius.min(6.0));
-    let (base_color, fill_alpha, stroke_alpha, line_width, dash): (
-        Color,
-        u8,
-        u8,
-        f64,
-        &[f64],
-    ) = if placeholder.active {
-        (config.workspaces.active_fg_color, 30, 220, 2.0, &[6.0, 4.0])
-    } else {
-        (config.workspaces.fg_color, 12, 115, 1.5, &[5.0, 5.0])
-    };
+    let radius = config
+        .windows
+        .border_radius
+        .max(config.border_radius.min(6.0));
+    let (base_color, fill_alpha, stroke_alpha, line_width, dash): (Color, u8, u8, f64, &[f64]) =
+        if placeholder.active {
+            (config.workspaces.active_fg_color, 30, 220, 2.0, &[6.0, 4.0])
+        } else {
+            (config.workspaces.fg_color, 12, 115, 1.5, &[5.0, 5.0])
+        };
     let bg_color = Color::rgba(
         base_color.r(),
         base_color.g(),
@@ -805,7 +803,10 @@ pub(super) fn paint(
     if let Some(active_drag) = drag {
         let ghost = active_drag.ghost_rect();
         let item = &active_drag.item;
-        let radius = config.windows.border_radius.max(config.border_radius.min(6.0));
+        let radius = config
+            .windows
+            .border_radius
+            .max(config.border_radius.min(6.0));
         let bg = Color::rgba(config.color.r(), config.color.g(), config.color.b(), 220);
         let border = scale_alpha(config.workspaces.active_fg_color, 0.85);
         draw_rounded_rect(&cr, &ghost, radius, 1.5, border, bg);

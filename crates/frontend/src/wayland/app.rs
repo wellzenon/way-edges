@@ -13,11 +13,11 @@ use calloop::{
 };
 use config::def::{
     common::{CommonConfig, MonitorSpecifier},
-    shared::Curve,
+    shared::{Curve, WidgetAction},
     WidgetConf,
 };
 use smithay_client_toolkit::{
-    compositor::{CompositorState, SurfaceData as SctkSurfaceData, SurfaceDataExt},
+    compositor::{CompositorState, Region, SurfaceData as SctkSurfaceData, SurfaceDataExt},
     output::OutputState,
     reexports::protocols::wp::{
         fractional_scale::v1::client::{
@@ -27,15 +27,19 @@ use smithay_client_toolkit::{
         viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
     },
     registry::{GlobalProxy, RegistryState},
-    seat::{pointer::PointerEvent, SeatState},
+    seat::{
+        keyboard::{Keysym, Modifiers},
+        pointer::PointerEvent,
+        SeatState,
+    },
     shell::{
-        wlr_layer::{LayerShell, LayerSurface},
+        wlr_layer::{KeyboardInteractivity, LayerShell, LayerSurface},
         WaylandSurface,
     },
     shm::{slot::SlotPool, Shm},
 };
 use wayland_client::{
-    protocol::{wl_output::WlOutput, wl_pointer, wl_surface::WlSurface},
+    protocol::{wl_keyboard, wl_output::WlOutput, wl_pointer, wl_surface::WlSurface},
     Proxy, QueueHandle,
 };
 
@@ -43,10 +47,70 @@ use crate::{
     animation::{AnimationList, ToggleAnimation, ToggleAnimationRc},
     buffer::Buffer,
     mouse_state::{MouseEvent, MouseState},
-    widgets::{button, dock, slide, workspace, wrapbox, WidgetContext},
+    widgets::{app_menu, button, dock, slide, workspace, wrapbox, WidgetContext},
 };
 
-use super::{draw::DrawCore, window_pop_state::WindowPopState};
+use super::{draw::DrawCore, keyboard::KeyboardInputEvent, window_pop_state::WindowPopState};
+
+#[derive(Debug, Clone)]
+pub enum AppAction {
+    ToggleWidget {
+        namespace: String,
+        output: Option<WlOutput>,
+        source_surface: Option<WlSurface>,
+    },
+    OpenWidget {
+        namespace: String,
+        output: Option<WlOutput>,
+        source_surface: Option<WlSurface>,
+    },
+    CloseWidget {
+        namespace: String,
+        output: Option<WlOutput>,
+    },
+    TogglePin {
+        namespace: String,
+        output: Option<WlOutput>,
+    },
+    CloseSurface(WlSurface),
+}
+
+pub fn dispatch_widget_action(
+    action: &WidgetAction,
+    sender: &Sender<AppAction>,
+    output: &WlOutput,
+    source_surface: &WlSurface,
+) {
+    match action {
+        WidgetAction::Exec(cmd) => util::shell::shell_cmd_non_block(cmd.clone()),
+        WidgetAction::ToggleWidget(namespace) => {
+            let _ = sender.send(AppAction::ToggleWidget {
+                namespace: namespace.clone(),
+                output: Some(output.clone()),
+                source_surface: Some(source_surface.clone()),
+            });
+        }
+        WidgetAction::OpenWidget(namespace) => {
+            let _ = sender.send(AppAction::OpenWidget {
+                namespace: namespace.clone(),
+                output: Some(output.clone()),
+                source_surface: Some(source_surface.clone()),
+            });
+        }
+        WidgetAction::CloseWidget(namespace) => {
+            let _ = sender.send(AppAction::CloseWidget {
+                namespace: namespace.clone(),
+                output: Some(output.clone()),
+            });
+        }
+        WidgetAction::TogglePin(namespace) => {
+            let _ = sender.send(AppAction::TogglePin {
+                namespace: namespace.clone(),
+                output: Some(output.clone()),
+            });
+        }
+    }
+}
 
 pub struct App {
     pub exit: bool,
@@ -55,6 +119,7 @@ pub struct App {
 
     pub queue_handle: QueueHandle<App>,
     pub event_loop_handle: LoopHandle<'static, App>,
+    pub action_sender: Sender<AppAction>,
     pub signal: LoopSignal,
 
     pub compositor_state: CompositorState,
@@ -64,6 +129,9 @@ pub struct App {
     pub fractional_manager: GlobalProxy<WpFractionalScaleManagerV1>,
     pub viewporter_manager: GlobalProxy<WpViewporter>,
     pub pointer: Option<wl_pointer::WlPointer>,
+    pub keyboard: Option<wl_keyboard::WlKeyboard>,
+    pub keyboard_focus: Option<WlSurface>,
+    pub keyboard_modifiers: Modifiers,
 
     pub shell: LayerShell,
     pub shm: Shm,
@@ -76,15 +144,107 @@ pub struct App {
 impl App {
     pub fn handle_ipc(&mut self, cmd: IPCCommand) {
         match cmd {
-            IPCCommand::TogglePin(wn) => self.toggle_pin(&wn),
+            IPCCommand::TogglePin(wn) => self.toggle_pin(&wn, None),
+            IPCCommand::ToggleWidget(wn) => self.toggle_drawer(&wn, None, None),
+            IPCCommand::OpenWidget(wn) => self.open_drawer(&wn, None, None),
+            IPCCommand::CloseWidget(wn) => self.close_drawer(&wn, None),
             IPCCommand::Exit => self.exit = true,
             IPCCommand::Reload => self.reload(),
         };
     }
 
-    fn toggle_pin(&mut self, name: &str) {
+    pub fn handle_action(&mut self, action: AppAction) {
+        match action {
+            AppAction::ToggleWidget {
+                namespace,
+                output,
+                source_surface,
+            } => self.toggle_drawer(&namespace, output.as_ref(), source_surface),
+            AppAction::OpenWidget {
+                namespace,
+                output,
+                source_surface,
+            } => self.open_drawer(&namespace, output.as_ref(), source_surface),
+            AppAction::CloseWidget { namespace, output } => {
+                self.close_drawer(&namespace, output.as_ref())
+            }
+            AppAction::TogglePin { namespace, output } => {
+                self.toggle_pin(&namespace, output.as_ref())
+            }
+            AppAction::CloseSurface(surface) => {
+                if let Some(w) = SurfaceData::from_wl(&surface).get_widget() {
+                    w.lock().unwrap().close_drawer(self);
+                }
+            }
+        }
+    }
+
+    fn toggle_pin(&mut self, name: &str, output: Option<&WlOutput>) {
         for w in self.widget_map.get_widgets(name) {
-            w.lock().unwrap().toggle_pin(self)
+            let mut wg = w.lock().unwrap();
+            if output.is_some_and(|o| &wg.output != o) {
+                continue;
+            }
+            wg.toggle_pin(self);
+        }
+    }
+
+    fn toggle_drawer(
+        &mut self,
+        name: &str,
+        output: Option<&WlOutput>,
+        source_surface: Option<WlSurface>,
+    ) {
+        for w in self.widget_map.get_widgets(name) {
+            let mut wg = w.lock().unwrap();
+            if output.is_some_and(|o| &wg.output != o) {
+                continue;
+            }
+            wg.toggle_drawer(self, source_surface.clone());
+        }
+    }
+
+    fn open_drawer(
+        &mut self,
+        name: &str,
+        output: Option<&WlOutput>,
+        source_surface: Option<WlSurface>,
+    ) {
+        for w in self.widget_map.get_widgets(name) {
+            let mut wg = w.lock().unwrap();
+            if output.is_some_and(|o| &wg.output != o) {
+                continue;
+            }
+            wg.open_drawer(self, source_surface.clone());
+        }
+    }
+
+    fn close_drawer(&mut self, name: &str, output: Option<&WlOutput>) {
+        for w in self.widget_map.get_widgets(name) {
+            let mut wg = w.lock().unwrap();
+            if output.is_some_and(|o| &wg.output != o) {
+                continue;
+            }
+            wg.close_drawer(self);
+        }
+    }
+
+    pub(crate) fn hold_surface_open(&mut self, surface: &WlSurface) {
+        if let Some(w) = SurfaceData::from_wl(surface).get_widget() {
+            let mut wg = w.lock().unwrap();
+            wg.window_pop_state.hold_external();
+            wg.try_redraw(self);
+        }
+    }
+
+    pub(crate) fn release_surface_open(&mut self, surface: &WlSurface) {
+        if let Some(w) = SurfaceData::from_wl(surface).get_widget() {
+            let mut wg = w.lock().unwrap();
+            let hovering = wg.mouse_state.is_hovering();
+            if let Some((duration, guard)) = wg.window_pop_state.release_external(hovering) {
+                schedule_pop_timeout(self, wg.layer.clone(), duration, guard);
+            }
+            wg.try_redraw(self);
         }
     }
 
@@ -135,6 +295,7 @@ impl App {
 pub struct WidgetBuildingStates<'a> {
     pub event_loop_handle: &'a LoopHandle<'static, App>,
     pub output_state: &'a OutputState,
+    pub action_sender: &'a Sender<AppAction>,
 }
 
 #[derive(Debug, Default)]
@@ -202,6 +363,13 @@ pub struct Widget {
     pub mouse_state: MouseState,
     pub window_pop_state: WindowPopState,
     pub start_pos: (i32, i32),
+
+    pub trigger_on_hover: bool,
+    pub close_on_unfocus: bool,
+    pub close_on_escape: bool,
+    pub keyboard_interactivity: KeyboardInteractivity,
+    input_region_empty: bool,
+    linked_source_surface: Option<WlSurface>,
 
     pub w: Box<dyn WidgetContext>,
     pub buffer: Buffer,
@@ -303,6 +471,7 @@ impl Widget {
         self.prepare_content();
 
         let progress = self.pop_animation.borrow_mut().progress();
+        self.sync_input_region(app, progress);
         let coordinate = self.draw_core.calc_coordinate(
             (self.content_width, self.content_height),
             self.offset,
@@ -357,6 +526,106 @@ impl Widget {
         self.call_frame(&app.queue_handle);
 
         self.layer.commit();
+    }
+
+    fn sync_input_region(&mut self, app: &App, progress: f64) {
+        let should_be_empty =
+            !self.trigger_on_hover && !self.window_pop_state.is_drawer_open() && progress <= 0.0;
+        if should_be_empty == self.input_region_empty {
+            return;
+        }
+        self.input_region_empty = should_be_empty;
+        if should_be_empty {
+            if let Ok(region) = Region::new(&app.compositor_state) {
+                self.layer
+                    .wl_surface()
+                    .set_input_region(Some(region.wl_region()));
+            }
+        } else {
+            self.layer.wl_surface().set_input_region(None);
+        }
+    }
+
+    pub fn toggle_drawer(&mut self, app: &mut App, source_surface: Option<WlSurface>) {
+        if self.window_pop_state.is_drawer_open() {
+            self.close_drawer(app);
+        } else {
+            self.open_drawer(app, source_surface);
+        }
+    }
+
+    pub fn open_drawer(&mut self, app: &mut App, source_surface: Option<WlSurface>) {
+        if !self.window_pop_state.open_drawer() {
+            return;
+        }
+        if let Some(prev) = self.linked_source_surface.take() {
+            app.release_surface_open(&prev);
+        }
+        if let Some(src) = source_surface {
+            if src != *self.layer.wl_surface() {
+                app.hold_surface_open(&src);
+                self.linked_source_surface = Some(src);
+            }
+        }
+        if self.input_region_empty {
+            self.input_region_empty = false;
+            self.layer.wl_surface().set_input_region(None);
+        }
+        if self.keyboard_interactivity != KeyboardInteractivity::None {
+            self.layer
+                .set_keyboard_interactivity(self.keyboard_interactivity);
+            self.layer.commit();
+        }
+        if self.w.on_drawer_state_change(true) {
+            self.widget_has_update = true;
+        }
+        self.try_redraw(app);
+    }
+
+    pub fn close_drawer(&mut self, app: &mut App) {
+        let hovering = self.mouse_state.is_hovering();
+        if !self.window_pop_state.close_drawer(hovering) {
+            return;
+        }
+        if self.keyboard_interactivity != KeyboardInteractivity::None {
+            self.layer
+                .set_keyboard_interactivity(KeyboardInteractivity::None);
+            self.layer.commit();
+        }
+        if let Some(src) = self.linked_source_surface.take() {
+            app.release_surface_open(&src);
+        }
+        if self.w.on_drawer_state_change(false) {
+            self.widget_has_update = true;
+        }
+        self.try_redraw(app);
+    }
+
+    pub fn on_keyboard_event(&mut self, app: &mut App, event: KeyboardInputEvent) {
+        let outcome = self.w.on_keyboard_event(&event);
+        if outcome.close_drawer
+            || (!outcome.consumed
+                && self.close_on_escape
+                && event.keysym == Keysym::Escape
+                && self.window_pop_state.is_drawer_open())
+        {
+            self.close_drawer(app);
+            return;
+        }
+        if outcome.redraw {
+            self.on_widget_update(app);
+        }
+    }
+
+    pub fn on_keyboard_focus(&mut self, app: &mut App, focused: bool) {
+        let redraw = self.w.on_keyboard_focus(focused);
+        if !focused && self.close_on_unfocus && self.window_pop_state.is_drawer_open() {
+            self.close_drawer(app);
+            return;
+        }
+        if redraw {
+            self.on_widget_update(app);
+        }
     }
 
     fn toggle_pin(&mut self, app: &mut App) {
@@ -421,14 +690,18 @@ impl Widget {
                 }
             }
             MouseEvent::Enter(_) => {
-                self.window_pop_state.enter();
-                do_redraw()
+                if self.trigger_on_hover {
+                    self.window_pop_state.enter();
+                    do_redraw()
+                }
             }
             MouseEvent::Leave => {
-                if let Some((duration, guard)) = self.window_pop_state.defer_leave() {
-                    schedule_pop_timeout(app, self.layer.clone(), duration, guard);
+                if self.trigger_on_hover {
+                    if let Some((duration, guard)) = self.window_pop_state.defer_leave() {
+                        schedule_pop_timeout(app, self.layer.clone(), duration, guard);
+                    }
+                    do_redraw()
                 }
-                do_redraw()
             }
             MouseEvent::Motion(_) => self.window_pop_state.invalidate_pop(),
             _ => {}
@@ -493,6 +766,11 @@ impl Widget {
             config::def::WidgetConf::Dock(c) => {
                 ws!(c, config::def::Dock, "dock", |b, w, m, s| {
                     Box::new(dock::init_widget(b, s, w, &m))
+                })
+            }
+            config::def::WidgetConf::AppMenu(c) => {
+                ws!(c, config::def::AppMenu, "app-menu", |b, w, _, _| {
+                    Box::new(app_menu::init_widget(b, w))
                 })
             }
         };
@@ -899,6 +1177,7 @@ impl<'a> WidgetBuilder<'a> {
             common.pinnable,
             common.pin_with_key,
             common.pin_key,
+            common.trigger_on_hover,
         );
 
         if common.pin_on_startup {
@@ -908,6 +1187,7 @@ impl<'a> WidgetBuilder<'a> {
         let widget_builder_states = WidgetBuildingStates {
             event_loop_handle: &app.event_loop_handle,
             output_state: &app.output_state,
+            action_sender: &app.action_sender,
         };
 
         Ok(Self {
@@ -944,6 +1224,11 @@ impl<'a> WidgetBuilder<'a> {
         let buffer = Buffer::default();
         let draw_core = DrawCore::new(&common_config);
 
+        let trigger_on_hover = common_config.trigger_on_hover;
+        let close_on_unfocus = common_config.close_on_unfocus;
+        let close_on_escape = common_config.close_on_escape;
+        let keyboard_interactivity = common_config.keyboard_interactivity.to_sctk();
+
         Widget {
             monitor,
             configured: false,
@@ -955,6 +1240,12 @@ impl<'a> WidgetBuilder<'a> {
             mouse_state,
             window_pop_state,
             start_pos,
+            trigger_on_hover,
+            close_on_unfocus,
+            close_on_escape,
+            keyboard_interactivity,
+            input_region_empty: false,
+            linked_source_surface: None,
             w,
             buffer,
             draw_core,

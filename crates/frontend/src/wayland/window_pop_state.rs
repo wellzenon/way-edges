@@ -10,15 +10,27 @@ pub struct WindowPopState {
     pinnale: bool,
     pin_with_key: bool,
     pin_key: u32,
+    pub trigger_on_hover: bool,
     pub pin_state: bool,
+    pub drawer_open: bool,
+    pub external_hold_count: usize,
     pub hide_delay: Duration,
     pub pop_state: Option<Rc<()>>,
     pub pop_animation: ToggleAnimationRc,
 }
 impl WindowPopState {
-    pub fn new(ani: ToggleAnimationRc, pinnale: bool, pin_with_key: bool, pin_key: u32) -> Self {
+    pub fn new(
+        ani: ToggleAnimationRc,
+        pinnale: bool,
+        pin_with_key: bool,
+        pin_key: u32,
+        trigger_on_hover: bool,
+    ) -> Self {
         Self {
+            trigger_on_hover,
             pin_state: false,
+            drawer_open: false,
+            external_hold_count: 0,
             hide_delay: Duration::ZERO,
             pop_state: None,
             pop_animation: ani,
@@ -26,6 +38,53 @@ impl WindowPopState {
             pinnale,
             pin_with_key,
         }
+    }
+    pub fn is_held_open(&self) -> bool {
+        self.pin_state || self.drawer_open || self.external_hold_count > 0
+    }
+    pub fn is_drawer_open(&self) -> bool {
+        self.drawer_open
+    }
+    pub fn open_drawer(&mut self) -> bool {
+        self.invalidate_pop();
+        if self.drawer_open {
+            return false;
+        }
+        self.drawer_open = true;
+        self.pop_animation
+            .borrow_mut()
+            .set_direction(ToggleDirection::Forward);
+        true
+    }
+    pub fn close_drawer(&mut self, is_hovering: bool) -> bool {
+        self.invalidate_pop();
+        if !self.drawer_open {
+            return false;
+        }
+        self.drawer_open = false;
+        if !self.pin_state
+            && self.external_hold_count == 0
+            && !(self.trigger_on_hover && is_hovering)
+        {
+            self.pop_animation
+                .borrow_mut()
+                .set_direction(ToggleDirection::Backward);
+        }
+        true
+    }
+    pub fn hold_external(&mut self) {
+        self.invalidate_pop();
+        self.external_hold_count = self.external_hold_count.saturating_add(1);
+        self.pop_animation
+            .borrow_mut()
+            .set_direction(ToggleDirection::Forward);
+    }
+    pub fn release_external(&mut self, is_hovering: bool) -> Option<(Duration, Weak<()>)> {
+        self.external_hold_count = self.external_hold_count.saturating_sub(1);
+        if self.is_held_open() || is_hovering {
+            return None;
+        }
+        self.defer_leave()
     }
     pub fn invalidate_pop(&mut self) {
         drop(self.pop_state.take());
@@ -40,7 +99,7 @@ impl WindowPopState {
 
     pub fn defer_leave(&mut self) -> Option<(Duration, Weak<()>)> {
         self.invalidate_pop();
-        if self.pin_state {
+        if self.is_held_open() {
             return None;
         }
         if self.hide_delay.is_zero() {
@@ -59,7 +118,7 @@ impl WindowPopState {
             return false;
         }
         self.invalidate_pop();
-        if hovering || self.pin_state {
+        if hovering || self.is_held_open() {
             return false;
         }
         self.leave();
@@ -74,7 +133,7 @@ impl WindowPopState {
         self.invalidate_pop();
         let state = !self.pin_state;
         self.pin_state = state;
-        if is_hovering {
+        if is_hovering || self.drawer_open || self.external_hold_count > 0 {
             return;
         }
         self.pop_animation.borrow_mut().set_direction(state.into());
@@ -88,7 +147,7 @@ impl WindowPopState {
     }
     pub fn enter(&mut self) {
         self.invalidate_pop();
-        if self.pin_state {
+        if self.is_held_open() {
             return;
         }
         self.pop_animation
@@ -97,7 +156,7 @@ impl WindowPopState {
     }
     pub fn leave(&mut self) {
         self.invalidate_pop();
-        if self.pin_state {
+        if self.is_held_open() {
             return;
         }
         self.pop_animation
@@ -115,7 +174,7 @@ mod tests {
     fn shown_state(delay: u64) -> WindowPopState {
         let animation =
             ToggleAnimation::new(Duration::from_millis(300), Curve::EaseCubic).make_rc();
-        let mut state = WindowPopState::new(animation, true, false, 274);
+        let mut state = WindowPopState::new(animation, true, false, 274, true);
         state.hide_delay = Duration::from_millis(delay);
         state.enter();
         state

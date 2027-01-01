@@ -5,7 +5,7 @@ pub mod text;
 
 pub mod shell {
     use log::{error, warn};
-    use std::{os::unix::process::CommandExt, process::Command, thread};
+    use std::{os::unix::process::CommandExt, path::PathBuf, process::Command, thread};
 
     pub fn shell_cmd(value: &str) -> Result<String, String> {
         let mut cmd = Command::new("/bin/sh");
@@ -29,6 +29,40 @@ pub mod shell {
         };
         msg
     }
+    pub fn spawn_detached(program: String, args: Vec<String>, working_dir: Option<PathBuf>) {
+        thread::spawn(move || {
+            log::debug!("spawning detached: {program} {args:?}");
+            let mut cmd = Command::new(&program);
+            cmd.args(&args)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .stdin(std::process::Stdio::null());
+            if let Some(dir) = working_dir.filter(|p| p.is_dir()) {
+                cmd.current_dir(dir);
+            }
+            // SAFETY: Double-fork before exec detaches the launched process from
+            // way-edges so it outlives daemon reloads without leaving zombies.
+            unsafe {
+                cmd.pre_exec(|| match libc::fork() {
+                    -1 => Err(std::io::Error::last_os_error()),
+                    0 => {
+                        let _ = libc::setsid();
+                        Ok(())
+                    }
+                    _ => libc::_exit(0),
+                });
+            }
+            match cmd.spawn() {
+                Ok(mut c) => {
+                    let _ = c.wait();
+                }
+                Err(err) => {
+                    error!("error spawning {program}: {err:?}");
+                }
+            }
+        });
+    }
+
     pub fn shell_cmd_non_block(value: String) {
         thread::spawn(move || {
             log::debug!("running command: {value}");

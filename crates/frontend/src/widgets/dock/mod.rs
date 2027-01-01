@@ -1,5 +1,5 @@
-pub mod draw;
 mod drag;
+pub mod draw;
 mod focus;
 mod hover;
 pub mod layout;
@@ -311,8 +311,10 @@ impl DockCtx {
             .collect();
 
         self.update_layout(fonts, &start_sizes, &end_sizes);
-        self.drag
-            .sync_layout_size((self.last_layout.rect.width(), self.last_layout.rect.height()));
+        self.drag.sync_layout_size((
+            self.last_layout.rect.width(),
+            self.last_layout.rect.height(),
+        ));
         let hover_pos = (!self.drag.is_active())
             .then_some(self.pointer_position)
             .flatten()
@@ -372,16 +374,16 @@ impl WidgetContext for DockCtx {
                 if self.drag.is_active() {
                     false
                 } else if has_widgets {
-                    let route = self
-                        .widget_router
-                        .on_mouse_event(MouseEvent::Enter(position), |pos| {
-                            match_dock_widget(
-                                &self.last_layout,
-                                &self.start_widgets,
-                                &self.end_widgets,
-                                pos,
-                            )
-                        });
+                    let route =
+                        self.widget_router
+                            .on_mouse_event(MouseEvent::Enter(position), |pos| {
+                                match_dock_widget(
+                                    &self.last_layout,
+                                    &self.start_widgets,
+                                    &self.end_widgets,
+                                    pos,
+                                )
+                            });
                     let hover_changed = if route.hit {
                         self.last_layout.update_hover(None)
                     } else {
@@ -417,16 +419,16 @@ impl WidgetContext for DockCtx {
                     let widget_redraw = has_widgets && self.widget_router.cancel();
                     outcome.redraw || widget_redraw
                 } else if has_widgets {
-                    let route = self
-                        .widget_router
-                        .on_mouse_event(MouseEvent::Motion(position), |pos| {
-                            match_dock_widget(
-                                &self.last_layout,
-                                &self.start_widgets,
-                                &self.end_widgets,
-                                pos,
-                            )
-                        });
+                    let route =
+                        self.widget_router
+                            .on_mouse_event(MouseEvent::Motion(position), |pos| {
+                                match_dock_widget(
+                                    &self.last_layout,
+                                    &self.start_widgets,
+                                    &self.end_widgets,
+                                    pos,
+                                )
+                            });
                     let hover_changed = if route.hit {
                         self.last_layout.update_hover(None)
                     } else {
@@ -487,7 +489,10 @@ impl WidgetContext for DockCtx {
                             ws_id,
                             win_idx,
                             (x, y),
-                            (self.last_layout.rect.width(), self.last_layout.rect.height()),
+                            (
+                                self.last_layout.rect.width(),
+                                self.last_layout.rect.height(),
+                            ),
                         );
                         return hover_changed;
                     } else if is_middle && !self.drag.is_active() {
@@ -614,12 +619,18 @@ pub fn init_widget(
     use smithay_client_toolkit::shell::wlr_layer::Anchor;
     let is_vertical = edge.contains(Anchor::LEFT) || edge.contains(Anchor::RIGHT);
     let anchor_shift = (
-        match (anchor.contains(Anchor::LEFT), anchor.contains(Anchor::RIGHT)) {
+        match (
+            anchor.contains(Anchor::LEFT),
+            anchor.contains(Anchor::RIGHT),
+        ) {
             (true, false) => 0.0,
             (false, true) => 1.0,
             _ => 0.5,
         },
-        match (anchor.contains(Anchor::TOP), anchor.contains(Anchor::BOTTOM)) {
+        match (
+            anchor.contains(Anchor::TOP),
+            anchor.contains(Anchor::BOTTOM),
+        ) {
             (true, false) => 0.0,
             (false, true) => 1.0,
             _ => 0.5,

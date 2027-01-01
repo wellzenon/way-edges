@@ -7,7 +7,11 @@ use smithay_client_toolkit::shell::wlr_layer::Anchor;
 mod board;
 mod window;
 
-pub fn init_outlook(outlook: &Outlook, edge: Anchor, offset: NumOrRelative) -> Box<dyn OutlookDraw> {
+pub fn init_outlook(
+    outlook: &Outlook,
+    edge: Anchor,
+    offset: NumOrRelative,
+) -> Box<dyn OutlookDraw> {
     match outlook {
         Outlook::Window(outlook_window_config) => {
             Box::new(window::DrawConf::new(outlook_window_config, edge, offset))

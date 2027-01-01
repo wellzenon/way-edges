@@ -1,12 +1,31 @@
-use knus::{errors::DecodeError, Decode};
+use knus::{errors::DecodeError, Decode, DecodeScalar};
 use schemars::{json_schema, JsonSchema};
 use serde::{Deserialize, Deserializer};
 use serde_jsonrc::Value;
-use smithay_client_toolkit::shell::wlr_layer::{Anchor, Layer};
+use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 use std::collections::HashSet;
 use std::ops::Deref;
 
 use crate::def::shared::{Curve, NumOrRelative};
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, DecodeScalar, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeyboardMode {
+    #[default]
+    None,
+    OnDemand,
+    Exclusive,
+}
+
+impl KeyboardMode {
+    pub fn to_sctk(self) -> KeyboardInteractivity {
+        match self {
+            Self::None => KeyboardInteractivity::None,
+            Self::OnDemand => KeyboardInteractivity::OnDemand,
+            Self::Exclusive => KeyboardInteractivity::Exclusive,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum MonitorSpecifier {
@@ -282,6 +301,22 @@ pub struct CommonConfig {
     #[knus(child)]
     #[serde(default)]
     pub pin_on_startup: bool,
+
+    #[knus(child, default = dt_trigger_on_hover(), unwrap(argument))]
+    #[serde(default = "dt_trigger_on_hover")]
+    pub trigger_on_hover: bool,
+
+    #[knus(child, default, unwrap(argument))]
+    #[serde(default)]
+    pub close_on_unfocus: bool,
+
+    #[knus(child, default = dt_close_on_escape(), unwrap(argument))]
+    #[serde(default = "dt_close_on_escape")]
+    pub close_on_escape: bool,
+
+    #[knus(child, default, unwrap(argument))]
+    #[serde(default)]
+    pub keyboard_interactivity: KeyboardMode,
 }
 
 impl CommonConfig {
@@ -331,6 +366,12 @@ fn dt_preview_size() -> NumOrRelative {
 }
 fn dt_pin_key() -> u32 {
     smithay_client_toolkit::seat::pointer::BTN_MIDDLE
+}
+fn dt_trigger_on_hover() -> bool {
+    true
+}
+fn dt_close_on_escape() -> bool {
+    true
 }
 
 fn match_edge(edge: &str) -> Result<Anchor, std::io::Error> {

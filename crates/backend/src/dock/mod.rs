@@ -2,7 +2,7 @@ use calloop::channel::Sender;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-pub mod icons;
+pub use crate::icons;
 pub mod niri;
 
 /// Agnostic representation of a window in the dock.

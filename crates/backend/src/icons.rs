@@ -4,7 +4,7 @@
 /// for Cairo compatibility. It is entirely independent of any Window Manager.
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, OnceLock, RwLock};
 
 use image::imageops::FilterType;
 use resvg::tiny_skia::{Pixmap, Transform};
@@ -40,6 +40,14 @@ pub enum IconStatus {
     },
     /// Icon could not be found via freedesktop lookup or fallback path.
     NotFound,
+}
+
+pub type SharedIconCache = Arc<RwLock<HashMap<IconKey, IconStatus>>>;
+
+/// Returns a process-wide shared icon cache for widgets (`boxed::button`, `app-menu`, etc.).
+pub fn shared_icon_cache() -> &'static SharedIconCache {
+    static CACHE: OnceLock<SharedIconCache> = OnceLock::new();
+    CACHE.get_or_init(|| Arc::new(RwLock::new(HashMap::new())))
 }
 
 // ==========================================

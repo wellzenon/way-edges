@@ -2,10 +2,13 @@ mod draw;
 
 use crate::{
     mouse_state::{MouseEvent, MouseStateData},
-    wayland::app::WidgetBuilder,
+    wayland::app::{dispatch_widget_action, AppAction, WidgetBuilder},
 };
+use calloop::channel::Sender;
 use config::def::{shared::KeyEventMap, widgets::button::BtnConfig};
 use draw::DrawConfig;
+use smithay_client_toolkit::shell::WaylandSurface;
+use wayland_client::protocol::{wl_output::WlOutput, wl_surface::WlSurface};
 
 use super::WidgetContext;
 
@@ -21,6 +24,9 @@ pub fn init_widget(
         draw_conf: DrawConfig::new(&btn_config, edge),
         pressing: false,
         event_map: btn_config.event_map,
+        action_sender: builder.app.action_sender.clone(),
+        output: builder.output.clone(),
+        surface: builder.layer.wl_surface().clone(),
     }
 }
 
@@ -29,6 +35,9 @@ pub struct BtnContext {
     draw_conf: DrawConfig,
     pressing: bool,
     event_map: KeyEventMap,
+    action_sender: Sender<AppAction>,
+    output: WlOutput,
+    surface: WlSurface,
 }
 impl WidgetContext for BtnContext {
     fn redraw(&mut self) -> cairo::ImageSurface {
@@ -37,7 +46,9 @@ impl WidgetContext for BtnContext {
 
     fn on_mouse_event(&mut self, data: &MouseStateData, event: MouseEvent) -> bool {
         if let MouseEvent::Release(_, k) = event {
-            self.event_map.call(k);
+            if let Some(action) = self.event_map.get_action(k) {
+                dispatch_widget_action(&action, &self.action_sender, &self.output, &self.surface);
+            }
         }
 
         let new_pressing_state = data.pressing.is_some();

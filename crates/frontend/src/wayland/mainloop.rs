@@ -45,6 +45,8 @@ pub fn run_app(show_mouse_key: bool) {
     let fractional_manager = globals.bind(&qh, 0..=1, ()).into();
     let viewporter_manager = globals.bind(&qh, 0..=1, ()).into();
 
+    let (action_sender, action_rx) = calloop::channel::channel();
+
     let mut app = App {
         reload_guard: None,
         first_time_initialized: false,
@@ -53,6 +55,7 @@ pub fn run_app(show_mouse_key: bool) {
         show_mouse_key,
         queue_handle: qh,
         event_loop_handle: event_loop.handle(),
+        action_sender,
         signal,
 
         compositor_state,
@@ -64,10 +67,22 @@ pub fn run_app(show_mouse_key: bool) {
         shm,
         pool,
         pointer: None,
+        keyboard: None,
+        keyboard_focus: None,
+        keyboard_modifiers: Default::default(),
         shell: layer_shell,
 
         widget_map: WidgetMap::default(),
     };
+
+    event_loop
+        .handle()
+        .insert_source(action_rx, |event, _, app| {
+            if let calloop::channel::Event::Msg(action) = event {
+                app.handle_action(action);
+            }
+        })
+        .unwrap();
 
     init_backend_runtime_handle();
 

@@ -261,7 +261,8 @@ impl NiriManager {
             let cache = self.cache.read().unwrap();
             let current_ws = cache.windows.get(&window_id).and_then(|w| w.workspace_id);
             let workspace_changed = current_ws != Some(workspace_id);
-            let col_index = compute_target_column_index(&cache, window_id, workspace_id, target_index);
+            let col_index =
+                compute_target_column_index(&cache, window_id, workspace_id, target_index);
             (workspace_changed, col_index)
         };
 

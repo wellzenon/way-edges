@@ -1,6 +1,8 @@
+pub mod apps;
 pub mod backlight;
 pub mod config_file_watch;
 pub mod dock;
+pub mod icons;
 pub mod ipc;
 pub mod niri;
 pub mod pulseaudio;

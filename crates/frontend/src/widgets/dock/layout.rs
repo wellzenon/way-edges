@@ -462,7 +462,12 @@ impl DockLayout {
             0.0
         };
         let dragged_window_width = drag
-            .and_then(|d| dock_data.windows.iter().find(|w| w.id == d.dragged_window_id))
+            .and_then(|d| {
+                dock_data
+                    .windows
+                    .iter()
+                    .find(|w| w.id == d.dragged_window_id)
+            })
             .map(window_width)
             .unwrap_or(0.0);
         let active_placeholder_width = dragged_window_width.max(empty_slot_width);
@@ -615,7 +620,8 @@ impl DockLayout {
         };
 
         let mut workspaces = Vec::new();
-        for (index, (ws_id, windows, label, focused, header_width)) in groups.into_iter().enumerate()
+        for (index, (ws_id, windows, label, focused, header_width)) in
+            groups.into_iter().enumerate()
         {
             let active_insert_index = drag
                 .and_then(|d| d.target)
@@ -814,7 +820,8 @@ impl DockLayout {
             if active_insert_index == Some(windows.len()) {
                 placeholder = Some(place_active_placeholder(&mut cursor, &mut slot_index));
             } else if is_empty_drop_slot {
-                let rect = Rectangle::new(inner_x, inner_y + header_height, inner_width, row_height);
+                let rect =
+                    Rectangle::new(inner_x, inner_y + header_height, inner_width, row_height);
                 placeholder = Some(DockPlaceholder {
                     rect,
                     active: false,
@@ -949,11 +956,7 @@ impl DockLayout {
     pub fn update_titles(&mut self, data: &DockData) {
         let titles: HashMap<u64, &Option<String>> =
             data.windows.iter().map(|w| (w.id, &w.title)).collect();
-        for win in self
-            .workspaces
-            .iter_mut()
-            .flat_map(|ws| &mut ws.windows)
-        {
+        for win in self.workspaces.iter_mut().flat_map(|ws| &mut ws.windows) {
             if let Some(&next_title) = titles.get(&win.id) {
                 if &win.title != next_title {
                     win.title.clone_from(next_title);
@@ -1185,9 +1188,11 @@ fn interpolate_separator(
         (false, true) => {
             interpolate_rect(collapse_separator(target, is_vertical), target, progress)
         }
-        (true, false) => {
-            interpolate_rect(previous, collapse_separator(previous, is_vertical), progress)
-        }
+        (true, false) => interpolate_rect(
+            previous,
+            collapse_separator(previous, is_vertical),
+            progress,
+        ),
         (false, false) => Rectangle::new(0.0, 0.0, 0.0, 0.0),
     }
 }
@@ -1250,11 +1255,8 @@ impl Transition {
             .collect();
 
         // Preserve order of `from.workspaces` so departing workspaces can find their neighbor anchor.
-        let from_order: Vec<(Option<u64>, Rectangle)> = from
-            .workspaces
-            .iter()
-            .map(|ws| (ws.id, ws.rect))
-            .collect();
+        let from_order: Vec<(Option<u64>, Rectangle)> =
+            from.workspaces.iter().map(|ws| (ws.id, ws.rect)).collect();
 
         let mut workspaces: HashMap<Option<u64>, DockWorkspace> = HashMap::new();
         let mut departing_workspaces = Vec::new();
@@ -2118,13 +2120,11 @@ mod tests {
             // Transition from idle -> drag animates appearing workspaces (opacity 0 -> 1, growing rect).
             let appear_mid = DockLayout::interpolate(&idle, &dragging_empty, 0.5);
             assert!((appear_mid.workspaces[1].opacity - 0.5).abs() < 1e-6);
-            assert!(
-                if vertical {
-                    appear_mid.workspaces[1].rect.height() < ws20.rect.height()
-                } else {
-                    appear_mid.workspaces[1].rect.width() < ws20.rect.width()
-                }
-            );
+            assert!(if vertical {
+                appear_mid.workspaces[1].rect.height() < ws20.rect.height()
+            } else {
+                appear_mid.workspaces[1].rect.width() < ws20.rect.width()
+            });
 
             // Hovering non-empty workspace 30 at index 0 inserts an active placeholder before its window.
             let dragging_non_empty = DockLayout::calculate_with_drag(
@@ -2285,12 +2285,14 @@ mod tests {
         for vertical in [false, true] {
             data.windows[2].is_focused = true;
             data.windows[3].is_focused = false;
-            let on_qq = DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, vertical);
+            let on_qq =
+                DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, vertical);
             let target_qq = &on_qq.workspaces[2].windows[0];
 
             data.windows[2].is_focused = false;
             data.windows[3].is_focused = true;
-            let on_dt = DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, vertical);
+            let on_dt =
+                DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, vertical);
 
             // Mid-flight away from QQ: unfocused title must not drift toward (0, 0).
             let mid_away = DockLayout::interpolate(&on_qq, &on_dt, 0.8);

@@ -21,7 +21,7 @@ impl<S: knus::traits::ErrorSpan> knus::DecodeChildren<S> for Root {
         let mut widgets = vec![];
         for n in nodes {
             match n.node_name.as_ref() {
-                "btn" | "slider" | "workspace" | "wrap-box" | "dock" => {
+                "btn" | "slider" | "workspace" | "wrap-box" | "dock" | "app-menu" => {
                     widgets.push(WidgetConf::decode_node(n, ctx)?);
                 }
                 _ => {}
@@ -40,6 +40,7 @@ pub enum WidgetConf {
     Workspace(Workspace),
     WrapBox(WrapBox),
     Dock(Dock),
+    AppMenu(AppMenu),
 }
 impl WidgetConf {
     pub fn common(&self) -> &common::CommonConfig {
@@ -49,6 +50,7 @@ impl WidgetConf {
             WidgetConf::Workspace(c) => &c.common,
             WidgetConf::WrapBox(c) => &c.common,
             WidgetConf::Dock(c) => &c.common,
+            WidgetConf::AppMenu(c) => &c.common,
         }
     }
 }
@@ -81,6 +83,7 @@ impl_top_level_widget!(Slide, widgets::slide::base::SlideConfig);
 impl_top_level_widget!(Workspace, widgets::workspace::WorkspaceConfig);
 impl_top_level_widget!(WrapBox, widgets::wrapbox::BoxConfig);
 impl_top_level_widget!(Dock, widgets::dock::DockConfig);
+impl_top_level_widget!(AppMenu, widgets::app_menu::AppMenuConfig);
 
 pub fn parse_kdl(s: &str) -> Result<Root, String> {
     match knus::parse::<Root>("config.kdl", s) {

@@ -21,6 +21,9 @@ pub struct CommandBody {
 pub const IPC_COMMAND_RELOAD: &str = "reload";
 pub const IPC_COMMAND_QUIT: &str = "q";
 pub const IPC_COMMAND_TOGGLE_PIN: &str = "togglepin";
+pub const IPC_COMMAND_TOGGLE: &str = "toggle";
+pub const IPC_COMMAND_OPEN: &str = "open";
+pub const IPC_COMMAND_CLOSE: &str = "close";
 
 static SOCK_FILE: OnceLock<PathBuf> = OnceLock::new();
 
@@ -47,6 +50,9 @@ pub fn send_command(cmd: CommandBody) {
 #[derive(Debug)]
 pub enum IPCCommand {
     TogglePin(String),
+    ToggleWidget(String),
+    OpenWidget(String),
+    CloseWidget(String),
     Reload,
     Exit,
 }

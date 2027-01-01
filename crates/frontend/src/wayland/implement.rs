@@ -1,7 +1,7 @@
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, SurfaceData as SctkSurfaceData},
-    delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
-    delegate_seat, delegate_shm, delegate_simple,
+    delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer,
+    delegate_registry, delegate_seat, delegate_shm, delegate_simple,
     output::{OutputHandler, OutputState},
     reexports::protocols::wp::{
         fractional_scale::v1::client::{
@@ -13,6 +13,7 @@ use smithay_client_toolkit::{
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
         pointer::{PointerEvent, PointerHandler},
         Capability, SeatHandler, SeatState,
     },
@@ -25,13 +26,16 @@ use smithay_client_toolkit::{
 use wayland_client::{
     delegate_noop,
     protocol::{
-        wl_output, wl_pointer, wl_seat,
+        wl_keyboard, wl_output, wl_pointer, wl_seat,
         wl_surface::{self, WlSurface},
     },
     Connection, QueueHandle,
 };
 
-use super::app::{App, SurfaceData};
+use super::{
+    app::{App, SurfaceData},
+    keyboard::KeyboardInputEvent,
+};
 
 impl CompositorHandler for App {
     fn scale_factor_changed(
@@ -186,11 +190,27 @@ impl SeatHandler for App {
         if capability == Capability::Pointer && self.pointer.is_none() {
             log::info!("got pointer capability");
 
-            let pointer = self
-                .seat_state
-                .get_pointer(qh, &seat)
-                .expect("Failed to create pointer");
-            self.pointer = Some(pointer);
+            match self.seat_state.get_pointer(qh, &seat) {
+                Ok(pointer) => self.pointer = Some(pointer),
+                Err(e) => log::error!("Failed to create pointer: {e}"),
+            }
+        }
+        // keyboard
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            log::info!("got keyboard capability");
+
+            match self.seat_state.get_keyboard_with_repeat(
+                qh,
+                &seat,
+                None,
+                self.event_loop_handle.clone(),
+                Box::new(|app, _wl_kbd, event| {
+                    app.dispatch_keyboard_event(event, true);
+                }),
+            ) {
+                Ok(keyboard) => self.keyboard = Some(keyboard),
+                Err(e) => log::error!("Failed to create keyboard: {e}"),
+            }
         }
     }
 
@@ -202,9 +222,19 @@ impl SeatHandler for App {
         capability: Capability,
     ) {
         // mouse
-        if capability == Capability::Pointer && self.pointer.is_some() {
-            log::warn!("remove pointer capability");
-            self.pointer.take().unwrap().release();
+        if capability == Capability::Pointer {
+            if let Some(pointer) = self.pointer.take() {
+                log::warn!("remove pointer capability");
+                pointer.release();
+            }
+        }
+        // keyboard
+        if capability == Capability::Keyboard {
+            if let Some(keyboard) = self.keyboard.take() {
+                log::warn!("remove keyboard capability");
+                self.keyboard_focus = None;
+                keyboard.release();
+            }
         }
     }
 
@@ -278,6 +308,103 @@ impl ProvidesRegistryState for App {
     registry_handlers![OutputState, SeatState];
 }
 
+impl KeyboardHandler for App {
+    fn enter(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        surface: &WlSurface,
+        _serial: u32,
+        _raw: &[u32],
+        _keysyms: &[Keysym],
+    ) {
+        self.keyboard_focus = Some(surface.clone());
+        if let Some(w) = SurfaceData::from_wl(surface).get_widget() {
+            w.lock().unwrap().on_keyboard_focus(self, true);
+        }
+    }
+
+    fn leave(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        surface: &WlSurface,
+        _serial: u32,
+    ) {
+        if self.keyboard_focus.as_ref() == Some(surface) {
+            self.keyboard_focus = None;
+        }
+        if let Some(w) = SurfaceData::from_wl(surface).get_widget() {
+            w.lock().unwrap().on_keyboard_focus(self, false);
+        }
+    }
+
+    fn press_key(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        _serial: u32,
+        event: KeyEvent,
+    ) {
+        self.dispatch_keyboard_event(event, false);
+    }
+
+    fn repeat_key(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        _serial: u32,
+        event: KeyEvent,
+    ) {
+        self.dispatch_keyboard_event(event, true);
+    }
+
+    fn release_key(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        _serial: u32,
+        _event: KeyEvent,
+    ) {
+    }
+
+    fn update_modifiers(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        _serial: u32,
+        modifiers: Modifiers,
+        _raw_modifiers: RawModifiers,
+        _layout: u32,
+    ) {
+        self.keyboard_modifiers = modifiers;
+    }
+}
+
+impl App {
+    pub(crate) fn dispatch_keyboard_event(&mut self, event: KeyEvent, repeat: bool) {
+        let Some(surface) = self.keyboard_focus.clone() else {
+            return;
+        };
+        let Some(w) = SurfaceData::from_wl(&surface).get_widget() else {
+            return;
+        };
+        let input = KeyboardInputEvent {
+            keysym: event.keysym,
+            utf8: event.utf8,
+            modifiers: self.keyboard_modifiers,
+            repeat,
+        };
+        w.lock().unwrap().on_keyboard_event(self, input);
+    }
+}
+
 delegate_compositor!(App, surface: [SctkSurfaceData, SurfaceData]);
 delegate_output!(App);
 delegate_shm!(App);
@@ -289,3 +416,4 @@ delegate_noop!(App: WpViewport);
 
 delegate_seat!(App);
 delegate_pointer!(App);
+delegate_keyboard!(App);
