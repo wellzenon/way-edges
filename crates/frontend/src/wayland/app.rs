@@ -485,14 +485,16 @@ impl Widget {
         self.start_pos = (coordinate[0], coordinate[1]);
         let width = coordinate[2];
         let height = coordinate[3];
+        let hidden = width <= 0 || height <= 0;
+        let (buf_width, buf_height) = if hidden { (1, 1) } else { (width, height) };
 
         // create and draw content
         let (buffer, canvas) = app
             .pool
             .create_buffer(
-                width,
-                height,
-                width * 4,
+                buf_width,
+                buf_height,
+                buf_width * 4,
                 wayland_client::protocol::wl_shm::Format::Argb8888,
             )
             .unwrap();
@@ -502,30 +504,37 @@ impl Widget {
         // clear old buffer*
         canvas.fill(0);
 
-        // copy with transition
-        let buffer = self.buffer.get_buffer();
-        buffer
-            .with_data(|data| {
-                util::draw::copy_pixmap(
-                    data,
-                    buffer.width() as usize,
-                    buffer.height() as usize,
-                    canvas,
-                    width as usize,
-                    height as usize,
-                    coordinate[0] as isize,
-                    coordinate[1] as isize,
-                );
-            })
-            .unwrap();
+        if !hidden {
+            // copy with transition
+            let buffer = self.buffer.get_buffer();
+            buffer
+                .with_data(|data| {
+                    util::draw::copy_pixmap(
+                        data,
+                        buffer.width() as usize,
+                        buffer.height() as usize,
+                        canvas,
+                        buf_width as usize,
+                        buf_height as usize,
+                        coordinate[0] as isize,
+                        coordinate[1] as isize,
+                    );
+                })
+                .unwrap();
+        }
 
         // attach content
-        self.layer
-            .wl_surface()
-            .damage_buffer(0, 0, self.output_size.0, self.output_size.1);
+        self.layer.wl_surface().damage_buffer(
+            0,
+            0,
+            if hidden { 1 } else { self.output_size.0 },
+            if hidden { 1 } else { self.output_size.1 },
+        );
 
         // set size
-        let (w, h) = self.scale.calculate_size(width as u32, height as u32);
+        let (w, h) = self
+            .scale
+            .calculate_size(buf_width as u32, buf_height as u32);
         self.layer.set_size(w, h);
 
         self.call_frame(&app.queue_handle);
@@ -848,7 +857,7 @@ impl Scale {
 
             size
         } else {
-            (width / self.normal, height / self.normal)
+            ((width / self.normal).max(1), (height / self.normal).max(1))
         }
     }
     fn calculate_pos(&self, pos: &mut (f64, f64)) {
