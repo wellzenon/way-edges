@@ -118,6 +118,22 @@ impl WindowPopState {
         self.set_pin(!self.pin_state, is_hovering)
     }
 
+    /// Dismisses a pinned widget via an explicit `unpin-on` trigger (`esc`, `unfocus`, `action`),
+    /// transitioning `Backward` even if the pointer is currently hovering the widget.
+    pub fn unpin_dismiss(&mut self) -> bool {
+        if !self.pin_state {
+            return false;
+        }
+        self.invalidate_pop();
+        self.pin_state = false;
+        if self.external_hold_count == 0 {
+            self.pop_animation
+                .borrow_mut()
+                .set_direction(ToggleDirection::Backward);
+        }
+        true
+    }
+
     pub fn matches_pin_key(&self, key: u32) -> bool {
         self.pin_with_key && key == self.pin_key
     }
@@ -262,6 +278,22 @@ mod tests {
         // Releasing external hold hides immediately even if pointer was over non-hover widget.
         assert!(state.release_external(true).is_none());
         assert!(!state.is_held_open());
+        assert_eq!(
+            state.pop_animation.borrow().direction,
+            ToggleDirection::Backward
+        );
+    }
+
+    #[test]
+    fn unpin_dismiss_hides_even_when_trigger_on_hover_is_enabled() {
+        let animation =
+            ToggleAnimation::new(Duration::from_millis(200), Curve::EaseCubic).make_rc();
+        let mut state = WindowPopState::new(animation, true, false, 274, true);
+        assert!(state.toggle_pin(true));
+        assert!(state.pin_state);
+        // Explicit `unpin-on` dismiss must still animate Backward even if hovered.
+        assert!(state.unpin_dismiss());
+        assert!(!state.pin_state);
         assert_eq!(
             state.pop_animation.borrow().direction,
             ToggleDirection::Backward

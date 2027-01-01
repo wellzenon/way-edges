@@ -27,6 +27,7 @@ pub fn init_widget(
         action_sender: builder.app.action_sender.clone(),
         output: builder.output.clone(),
         surface: builder.layer.wl_surface().clone(),
+        unpin_on_action: builder.common_config.unpin_on.action,
     }
 }
 
@@ -38,6 +39,7 @@ pub struct BtnContext {
     action_sender: Sender<AppAction>,
     output: WlOutput,
     surface: WlSurface,
+    unpin_on_action: bool,
 }
 impl WidgetContext for BtnContext {
     fn redraw(&mut self) -> cairo::ImageSurface {
@@ -48,6 +50,11 @@ impl WidgetContext for BtnContext {
         if let MouseEvent::Release(_, k) = event {
             if let Some(action) = self.event_map.get_action(k) {
                 dispatch_widget_action(&action, &self.action_sender, &self.output, &self.surface);
+                if self.unpin_on_action {
+                    let _ = self
+                        .action_sender
+                        .send(AppAction::UnpinSurface(self.surface.clone()));
+                }
             }
         }
 

@@ -291,6 +291,7 @@ pub struct Widget {
     pub trigger_on_hover: bool,
     pub unpin_on: UnpinOn,
     pub keyboard_interactivity: KeyboardInteractivity,
+    has_keyboard_focus: bool,
     input_region_empty: bool,
     linked_source_surface: Option<WlSurface>,
 
@@ -510,6 +511,7 @@ impl Widget {
                 self.widget_has_update = true;
             }
         } else {
+            self.has_keyboard_focus = false;
             if self.keyboard_interactivity != KeyboardInteractivity::None {
                 self.layer
                     .set_keyboard_interactivity(KeyboardInteractivity::None);
@@ -534,8 +536,7 @@ impl Widget {
     }
 
     pub fn unpin(&mut self, app: &mut App) {
-        let hovering = self.mouse_state.is_hovering();
-        if self.window_pop_state.set_pin(false, hovering) {
+        if self.window_pop_state.unpin_dismiss() {
             self.apply_pin_transition(app, false, None);
         }
     }
@@ -557,19 +558,10 @@ impl Widget {
     }
 
     pub fn on_keyboard_focus(&mut self, app: &mut App, focused: bool) {
+        let was_focused = self.has_keyboard_focus;
+        self.has_keyboard_focus = focused;
         let redraw = self.w.on_keyboard_focus(focused);
-        if focused
-            && self.unpin_on.unfocus
-            && self.window_pop_state.pin_state
-            && self.keyboard_interactivity == KeyboardInteractivity::Exclusive
-        {
-            // Focus is already acquired via Exclusive; switch to OnDemand so
-            // clicking another window triggers `wl_keyboard::leave` (unfocus).
-            self.layer
-                .set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
-            self.layer.commit();
-        }
-        if !focused && self.unpin_on.unfocus && self.window_pop_state.pin_state {
+        if was_focused && !focused && self.unpin_on.unfocus && self.window_pop_state.pin_state {
             self.unpin(app);
             return;
         }
@@ -1186,6 +1178,7 @@ impl<'a> WidgetBuilder<'a> {
             trigger_on_hover,
             unpin_on,
             keyboard_interactivity,
+            has_keyboard_focus: false,
             input_region_empty: false,
             linked_source_surface: None,
             w,

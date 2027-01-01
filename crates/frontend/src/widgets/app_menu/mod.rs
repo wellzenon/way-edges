@@ -200,7 +200,7 @@ impl AppMenuCtx {
         }
     }
 
-    fn launch_selected(&mut self, idx: usize) -> bool {
+    fn launch_selected(&mut self, idx: usize, notify_unpin: bool) -> bool {
         let state = self.catalog_state.borrow();
         let Some(&entry_idx) = self.filtered.get(idx) else {
             return false;
@@ -209,7 +209,7 @@ impl AppMenuCtx {
             return false;
         };
         launch_app(entry, self.config.terminal.as_deref());
-        if self.unpin_on_action {
+        if notify_unpin && self.unpin_on_action {
             let _ = self
                 .action_sender
                 .send(AppAction::UnpinSurface(self.surface.clone()));
@@ -284,7 +284,7 @@ impl WidgetContext for AppMenuCtx {
                     .hit_test_item(x, y, self.filtered.len(), self.scroll_offset);
                 if let (Some(p), Some(h)) = (pressed, hit) {
                     if p == h {
-                        return self.launch_selected(h);
+                        return self.launch_selected(h, true);
                     }
                 }
                 false
@@ -319,11 +319,11 @@ impl WidgetContext for AppMenuCtx {
         match event.keysym {
             Keysym::Escape => KeyboardOutcome::default(),
             Keysym::Return | Keysym::KP_Enter => {
-                let launched = self.launch_selected(self.selected);
+                let launched = self.launch_selected(self.selected, false);
                 KeyboardOutcome {
                     redraw: launched,
                     consumed: true,
-                    unpin: false,
+                    unpin: launched && self.unpin_on_action,
                 }
             }
             Keysym::Left | Keysym::ISO_Left_Tab => {
