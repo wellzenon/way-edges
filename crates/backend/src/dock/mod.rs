@@ -177,6 +177,11 @@ impl DockHandler {
             }
         }
     }
+    pub fn move_window_to_new_workspace(&self, window_id: u64, before_workspace_id: u64) {
+        match self {
+            DockHandler::Niri(h) => h.move_window_to_new_workspace(window_id, before_workspace_id),
+        }
+    }
     /// Returns a reference to the shared icon pixel cache.
     /// The cache is managed by the agnostic `icons` module and shared across
     /// all dock widgets via `Arc`.

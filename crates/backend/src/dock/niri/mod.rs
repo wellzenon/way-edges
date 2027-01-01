@@ -60,4 +60,9 @@ impl NiriDockHandler {
         let manager = get_manager();
         manager.move_window_to_workspace_position(window_id, workspace_id, target_index);
     }
+
+    pub fn move_window_to_new_workspace(&self, window_id: u64, before_workspace_id: u64) {
+        let manager = get_manager();
+        manager.move_window_to_new_workspace(window_id, before_workspace_id);
+    }
 }

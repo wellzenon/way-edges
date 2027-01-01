@@ -7,7 +7,7 @@ use cosmic_text::{CacheKey, Color, FontSystem, SwashCache};
 use util::color::cairo_set_color;
 
 use super::drag::ActiveDrag;
-use super::layout::{DockLayout, DockPlaceholder};
+use super::layout::{DockLayout, DockPlaceholder, WorkspaceKey};
 
 fn scale_alpha(color: Color, factor: f64) -> Color {
     Color::rgba(
@@ -83,18 +83,16 @@ fn draw_dashed_placeholder(
         return;
     }
 
-    let radius = config.windows.border_radius.max(config.border_radius.min(6.0));
-    let (base_color, fill_alpha, stroke_alpha, line_width, dash): (
-        Color,
-        u8,
-        u8,
-        f64,
-        &[f64],
-    ) = if placeholder.active {
-        (config.workspaces.active_fg_color, 30, 220, 2.0, &[6.0, 4.0])
-    } else {
-        (config.workspaces.fg_color, 12, 115, 1.5, &[5.0, 5.0])
-    };
+    let radius = config
+        .windows
+        .border_radius
+        .max(config.border_radius.min(6.0));
+    let (base_color, fill_alpha, stroke_alpha, line_width, dash): (Color, u8, u8, f64, &[f64]) =
+        if placeholder.active {
+            (config.workspaces.active_fg_color, 30, 220, 2.0, &[6.0, 4.0])
+        } else {
+            (config.workspaces.fg_color, 12, 115, 1.5, &[5.0, 5.0])
+        };
     let bg_color = Color::rgba(
         base_color.r(),
         base_color.g(),
@@ -137,7 +135,7 @@ enum TextOverflow {
 // Each slot has fixed typography for the lifetime of this Dock config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum TextSlot {
-    Workspace(Option<u64>),
+    Workspace(WorkspaceKey),
     Status,
     Icon(u64),
     Title(u64),
@@ -524,7 +522,7 @@ pub(super) fn paint(
         if wk_show_titles && wksp.tag_name.is_some() && wksp.tag_rect.width() > 0.0 {
             paint_text(
                 text_cache,
-                TextSlot::Workspace(wksp.id),
+                TextSlot::Workspace(wksp.key()),
                 &cr,
                 wksp.tag_name.as_deref().unwrap(),
                 &wksp.tag_text_rect,
@@ -752,7 +750,10 @@ pub(super) fn paint(
     if let Some(active_drag) = drag {
         let ghost = active_drag.ghost_rect();
         let item = &active_drag.item;
-        let radius = config.windows.border_radius.max(config.border_radius.min(6.0));
+        let radius = config
+            .windows
+            .border_radius
+            .max(config.border_radius.min(6.0));
         let bg = Color::rgba(config.color.r(), config.color.g(), config.color.b(), 220);
         let border = scale_alpha(config.workspaces.active_fg_color, 0.85);
         draw_rounded_rect(&cr, &ghost, radius, 1.5, border, bg);
@@ -1110,7 +1111,7 @@ mod tests {
             false,
             Some(DragLayoutInfo {
                 dragged_window_id: 1,
-                target: Some(DragTarget {
+                target: Some(DragTarget::Workspace {
                     workspace_id: 2,
                     index: 0,
                 }),
@@ -1129,9 +1130,121 @@ mod tests {
                 ws2_ph.rect.y() + ws2_ph.rect.height() / 2.0,
             ),
             press_layout_size: (base.rect.width(), base.rect.height()),
-            target: Some(DragTarget {
+            target: Some(DragTarget::Workspace {
                 workspace_id: 2,
                 index: 0,
+            }),
+        };
+        let mut surface = ImageSurface::create(
+            cairo::Format::ARgb32,
+            layout.rect.width().ceil() as i32,
+            layout.rect.height().ceil() as i32,
+        )
+        .unwrap();
+        paint(
+            &surface,
+            &layout,
+            Some(&active_drag),
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            &mut SwashCache::new(),
+            &mut GlyphCache::default(),
+            &mut TextCache::default(),
+        );
+        surface.status().unwrap();
+        let bytes = surface.data().unwrap();
+        assert!(bytes.iter().any(|&b| b > 0));
+    }
+
+    #[test]
+    fn drag_paints_virtual_new_workspace_with_header_and_placeholder() {
+        use crate::widgets::dock::drag::{ActiveDrag, DragItem};
+        use crate::widgets::dock::layout::{DragLayoutInfo, DragTarget};
+        use backend::dock::{DockData, DockWindowData, DockWorkspaceData};
+
+        let mut config = DockConfig::default();
+        config.workspaces.show_titles = true;
+        let data = DockData {
+            workspaces: [1, 2]
+                .into_iter()
+                .map(|id| {
+                    (
+                        id,
+                        DockWorkspaceData {
+                            id,
+                            idx: id,
+                            name: None,
+                            output: Some("A".into()),
+                            is_active: id == 1,
+                            is_focused: id == 1,
+                        },
+                    )
+                })
+                .collect(),
+            windows: vec![
+                DockWindowData {
+                    id: 1,
+                    workspace_id: Some(1),
+                    app_id: None,
+                    title: Some("Window 1".into()),
+                    is_focused: true,
+                    is_floating: false,
+                    is_urgent: false,
+                },
+                DockWindowData {
+                    id: 2,
+                    workspace_id: Some(1),
+                    app_id: None,
+                    title: Some("Window 2".into()),
+                    is_focused: false,
+                    is_floating: false,
+                    is_urgent: false,
+                },
+                DockWindowData {
+                    id: 3,
+                    workspace_id: Some(2),
+                    app_id: None,
+                    title: Some("Window 3".into()),
+                    is_focused: false,
+                    is_floating: false,
+                    is_urgent: false,
+                },
+            ],
+        };
+        let mut fonts = FontSystem::new();
+        let base = DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, false);
+        let win = &base.workspaces[0].windows[0];
+        let layout = DockLayout::calculate_with_drag(
+            &data,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            Some(DragLayoutInfo {
+                dragged_window_id: 1,
+                target: Some(DragTarget::NewWorkspace {
+                    before_workspace_id: 2,
+                }),
+            }),
+        );
+        let virt = &layout.workspaces[1];
+        assert_eq!(virt.virtual_before, Some(2));
+        let virt_ph = virt.placeholder.unwrap();
+        let active_drag = ActiveDrag {
+            item: DragItem::from_window(win, Some(1), 0),
+            grab_offset: (10.0, 10.0),
+            raw_pointer: (
+                virt_ph.rect.x() + virt_ph.rect.width() / 2.0,
+                virt_ph.rect.y() + virt_ph.rect.height() / 2.0,
+            ),
+            pointer: (
+                virt_ph.rect.x() + virt_ph.rect.width() / 2.0,
+                virt_ph.rect.y() + virt_ph.rect.height() / 2.0,
+            ),
+            press_layout_size: (base.rect.width(), base.rect.height()),
+            target: Some(DragTarget::NewWorkspace {
+                before_workspace_id: 2,
             }),
         };
         let mut surface = ImageSurface::create(

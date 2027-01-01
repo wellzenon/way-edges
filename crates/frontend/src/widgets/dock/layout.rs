@@ -26,11 +26,39 @@ impl From<&NumMargins> for MarginsF64 {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum WorkspaceKey {
+    Real(Option<u64>),
+    /// Temporary virtual workspace inserted immediately before the real workspace with this ID.
+    NewBefore(u64),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DragTarget {
-    pub workspace_id: u64,
-    /// 0-based insertion index among the non-dragged windows of `workspace_id`.
-    pub index: usize,
+pub enum DragTarget {
+    /// Drop into an existing workspace at the 0-based `index` among its non-dragged windows.
+    Workspace { workspace_id: u64, index: usize },
+    /// Create a new workspace immediately before `before_workspace_id` containing only the dragged window.
+    NewWorkspace { before_workspace_id: u64 },
+}
+
+impl DragTarget {
+    pub(super) fn anchor_workspace_id(self) -> u64 {
+        match self {
+            Self::Workspace { workspace_id, .. } => workspace_id,
+            Self::NewWorkspace {
+                before_workspace_id,
+            } => before_workspace_id,
+        }
+    }
+
+    pub(super) fn workspace_key(self) -> WorkspaceKey {
+        match self {
+            Self::Workspace { workspace_id, .. } => WorkspaceKey::Real(Some(workspace_id)),
+            Self::NewWorkspace {
+                before_workspace_id,
+            } => WorkspaceKey::NewBefore(before_workspace_id),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +101,11 @@ impl DockWindow {
 #[derive(Debug, Clone)]
 pub struct DockWorkspace {
     pub id: Option<u64>,
+    /// Set to `Some(before_workspace_id)` when this group represents a temporary virtual
+    /// workspace previewed during drag-and-drop before `before_workspace_id`.
+    pub virtual_before: Option<u64>,
+    /// Whether this workspace has no remaining windows (excluding any dragged window) and no name.
+    pub is_unnamed_empty: bool,
     pub rect: Rectangle,
     pub tag_rect: Rectangle,
     pub tag_text_rect: Rectangle,
@@ -87,6 +120,13 @@ pub struct DockWorkspace {
 }
 
 impl DockWorkspace {
+    pub(super) fn key(&self) -> WorkspaceKey {
+        match self.virtual_before {
+            Some(before_id) => WorkspaceKey::NewBefore(before_id),
+            None => WorkspaceKey::Real(self.id),
+        }
+    }
+
     pub fn contains(&self, px: f64, py: f64) -> bool {
         px >= self.rect.x()
             && px < (self.rect.x() + self.rect.width())
@@ -116,7 +156,7 @@ pub struct DockLayout {
 #[derive(Debug, Hash, PartialEq, Eq)]
 enum WidthSlot {
     Status,
-    Workspace(u64),
+    Workspace(WorkspaceKey),
     Title(u64),
 }
 
@@ -316,66 +356,131 @@ impl DockLayout {
                 row_height.max(48.0)
             })
         .ceil();
-        let raw_groups: Vec<(Option<u64>, Vec<&backend::dock::DockWindowData>)> =
-            if let Some(drag_info) = drag {
-                if !dock_data.workspaces.is_empty() {
-                    let mut by_ws: HashMap<Option<u64>, Vec<&backend::dock::DockWindowData>> =
-                        HashMap::new();
-                    for window in &dock_data.windows {
-                        if window.id == drag_info.dragged_window_id {
-                            continue;
-                        }
-                        by_ws.entry(window.workspace_id).or_default().push(window);
+        struct WorkspaceGroup<'a> {
+            id: Option<u64>,
+            virtual_before: Option<u64>,
+            windows: Vec<&'a backend::dock::DockWindowData>,
+            is_unnamed_empty: bool,
+        }
+
+        let mut raw_groups: Vec<WorkspaceGroup<'_>> = if let Some(drag_info) = drag {
+            if !dock_data.workspaces.is_empty() {
+                let mut by_ws: HashMap<Option<u64>, Vec<&backend::dock::DockWindowData>> =
+                    HashMap::new();
+                for window in &dock_data.windows {
+                    if window.id == drag_info.dragged_window_id {
+                        continue;
                     }
-                    let mut sorted_ws: Vec<_> = dock_data.workspaces.values().collect();
-                    sorted_ws.sort_by_key(|ws| (ws.idx, ws.id));
-                    let mut result = Vec::with_capacity(sorted_ws.len());
-                    for ws in sorted_ws {
-                        let wins = by_ws.remove(&Some(ws.id)).unwrap_or_default();
-                        result.push((Some(ws.id), wins));
-                    }
-                    for window in &dock_data.windows {
-                        if let Some(wins) = by_ws.remove(&window.workspace_id) {
-                            result.push((window.workspace_id, wins));
-                        }
-                    }
-                    result
-                } else {
-                    dock_data
-                        .windows
-                        .chunk_by(|a, b| a.workspace_id == b.workspace_id)
-                        .map(|windows| {
-                            let ws_id = windows[0].workspace_id;
-                            let kept = windows
-                                .iter()
-                                .filter(|w| w.id != drag_info.dragged_window_id)
-                                .collect();
-                            (ws_id, kept)
-                        })
-                        .collect()
+                    by_ws.entry(window.workspace_id).or_default().push(window);
                 }
+                let mut sorted_ws: Vec<_> = dock_data.workspaces.values().collect();
+                sorted_ws.sort_by_key(|ws| (ws.idx, ws.id));
+                let mut result = Vec::with_capacity(sorted_ws.len() + 1);
+                for ws in sorted_ws {
+                    let wins = by_ws.remove(&Some(ws.id)).unwrap_or_default();
+                    let is_unnamed_empty =
+                        wins.is_empty() && ws.name.as_deref().is_none_or(str::is_empty);
+                    result.push(WorkspaceGroup {
+                        id: Some(ws.id),
+                        virtual_before: None,
+                        windows: wins,
+                        is_unnamed_empty,
+                    });
+                }
+                for window in &dock_data.windows {
+                    if let Some(wins) = by_ws.remove(&window.workspace_id) {
+                        result.push(WorkspaceGroup {
+                            id: window.workspace_id,
+                            virtual_before: None,
+                            windows: wins,
+                            is_unnamed_empty: false,
+                        });
+                    }
+                }
+                result
             } else {
                 dock_data
                     .windows
                     .chunk_by(|a, b| a.workspace_id == b.workspace_id)
-                    .map(|windows| (windows[0].workspace_id, windows.iter().collect()))
+                    .map(|windows| {
+                        let ws_id = windows[0].workspace_id;
+                        let kept: Vec<_> = windows
+                            .iter()
+                            .filter(|w| w.id != drag_info.dragged_window_id)
+                            .collect();
+                        let is_unnamed_empty = kept.is_empty();
+                        WorkspaceGroup {
+                            id: ws_id,
+                            virtual_before: None,
+                            windows: kept,
+                            is_unnamed_empty,
+                        }
+                    })
                     .collect()
-            };
+            }
+        } else {
+            dock_data
+                .windows
+                .chunk_by(|a, b| a.workspace_id == b.workspace_id)
+                .map(|windows| WorkspaceGroup {
+                    id: windows[0].workspace_id,
+                    virtual_before: None,
+                    windows: windows.iter().collect(),
+                    is_unnamed_empty: false,
+                })
+                .collect()
+        };
+
+        if let Some(DragTarget::NewWorkspace {
+            before_workspace_id,
+        }) = drag.and_then(|d| d.target)
+        {
+            if let Some(pos) = raw_groups
+                .iter()
+                .position(|group| group.id == Some(before_workspace_id))
+            {
+                let next_is_unnamed_empty = raw_groups[pos].is_unnamed_empty;
+                let prev_is_unnamed_empty = pos > 0 && raw_groups[pos - 1].is_unnamed_empty;
+                if !next_is_unnamed_empty && !prev_is_unnamed_empty {
+                    raw_groups.insert(
+                        pos,
+                        WorkspaceGroup {
+                            id: None,
+                            virtual_before: Some(before_workspace_id),
+                            windows: Vec::new(),
+                            is_unnamed_empty: false,
+                        },
+                    );
+                }
+            }
+        }
+
         let groups: Vec<_> = raw_groups
             .into_iter()
-            .map(|(ws_id, windows)| {
-                let workspace = ws_id.and_then(|id| dock_data.workspaces.get(&id));
-                let label = workspace
-                    .map(workspace_label)
-                    .filter(|_| config.workspaces.show_titles);
-                let focused = windows.iter().any(|win| win.is_focused)
-                    || workspace.is_some_and(|workspace| workspace.is_focused);
+            .map(|group| {
+                let key = match group.virtual_before {
+                    Some(before_id) => WorkspaceKey::NewBefore(before_id),
+                    None => WorkspaceKey::Real(group.id),
+                };
+                let (label, focused) = if group.virtual_before.is_some() {
+                    (
+                        config.workspaces.show_titles.then(|| "+ WS".to_owned()),
+                        false,
+                    )
+                } else {
+                    let workspace = group.id.and_then(|id| dock_data.workspaces.get(&id));
+                    let label = workspace
+                        .map(workspace_label)
+                        .filter(|_| config.workspaces.show_titles);
+                    let focused = group.windows.iter().any(|win| win.is_focused)
+                        || workspace.is_some_and(|workspace| workspace.is_focused);
+                    (label, focused)
+                };
                 let label_width = label
                     .as_deref()
-                    .zip(workspace)
-                    .map(|(label, ws)| {
+                    .map(|label| {
                         widths.width(
-                            WidthSlot::Workspace(ws.id),
+                            WidthSlot::Workspace(key),
                             font_system,
                             label,
                             header_font,
@@ -389,24 +494,40 @@ impl DockLayout {
                     } else {
                         0.0
                     };
-                (ws_id, windows, label, focused, header_width)
+                (
+                    group.id,
+                    group.virtual_before,
+                    group.is_unnamed_empty,
+                    group.windows,
+                    label,
+                    focused,
+                    header_width,
+                )
             })
             .collect();
         widths.0.retain(|_, (_, _, used)| std::mem::take(used));
-        let header_height = if groups.iter().any(|(_, _, label, _, _)| label.is_some()) {
+        let header_height = if groups
+            .iter()
+            .any(|(_, _, _, _, label, _, _)| label.is_some())
+        {
             header_font as f64 + 18.0 + config.workspaces.rail_width.max(0.0)
         } else {
             0.0
         };
         let dragged_window_width = drag
-            .and_then(|d| dock_data.windows.iter().find(|w| w.id == d.dragged_window_id))
+            .and_then(|d| {
+                dock_data
+                    .windows
+                    .iter()
+                    .find(|w| w.id == d.dragged_window_id)
+            })
             .map(window_width)
             .unwrap_or(0.0);
         let active_placeholder_width = dragged_window_width.max(empty_slot_width);
         let inner_cross = if is_vertical {
             groups
                 .iter()
-                .map(|(_, windows, _, _, header_width)| {
+                .map(|(_, _, _, windows, _, _, header_width)| {
                     windows
                         .iter()
                         .copied()
@@ -426,12 +547,22 @@ impl DockLayout {
             };
         let mut main = dock_border + if is_vertical { dm.top } else { dm.left };
         let mut workspaces = Vec::new();
-        for (index, (ws_id, windows, label, focused, header_width)) in groups.into_iter().enumerate()
+        for (
+            index,
+            (ws_id, virtual_before, is_unnamed_empty, windows, label, focused, header_width),
+        ) in groups.into_iter().enumerate()
         {
-            let active_insert_index = drag
-                .and_then(|d| d.target)
-                .filter(|t| Some(t.workspace_id) == ws_id)
-                .map(|t| t.index.min(windows.len()));
+            let active_insert_index = if virtual_before.is_some() {
+                Some(0)
+            } else {
+                drag.and_then(|d| match d.target {
+                    Some(DragTarget::Workspace {
+                        workspace_id,
+                        index,
+                    }) if Some(workspace_id) == ws_id => Some(index.min(windows.len())),
+                    _ => None,
+                })
+            };
             let is_empty_drop_slot =
                 drag.is_some() && windows.is_empty() && active_insert_index.is_none();
             let has_placeholder = active_insert_index.is_some() || is_empty_drop_slot;
@@ -625,7 +756,8 @@ impl DockLayout {
             if active_insert_index == Some(windows.len()) {
                 placeholder = Some(place_active_placeholder(&mut cursor, &mut slot_index));
             } else if is_empty_drop_slot {
-                let rect = Rectangle::new(inner_x, inner_y + header_height, inner_width, row_height);
+                let rect =
+                    Rectangle::new(inner_x, inner_y + header_height, inner_width, row_height);
                 placeholder = Some(DockPlaceholder {
                     rect,
                     active: false,
@@ -656,6 +788,8 @@ impl DockLayout {
                 };
             workspaces.push(DockWorkspace {
                 id: ws_id,
+                virtual_before,
+                is_unnamed_empty,
                 rect,
                 tag_rect,
                 tag_text_rect: tag_rect,
@@ -744,11 +878,7 @@ impl DockLayout {
     pub fn update_titles(&mut self, data: &DockData) {
         let titles: HashMap<u64, &Option<String>> =
             data.windows.iter().map(|w| (w.id, &w.title)).collect();
-        for win in self
-            .workspaces
-            .iter_mut()
-            .flat_map(|ws| &mut ws.windows)
-        {
+        for win in self.workspaces.iter_mut().flat_map(|ws| &mut ws.windows) {
             if let Some(&next_title) = titles.get(&win.id) {
                 if &win.title != next_title {
                     win.title.clone_from(next_title);
@@ -765,7 +895,7 @@ impl DockLayout {
             && other.departing_workspaces.is_empty()
             && self.workspaces.len() == other.workspaces.len()
             && self.workspaces.iter().zip(&other.workspaces).all(|(a, b)| {
-                a.id == b.id
+                a.key() == b.key()
                     && a.rect == b.rect
                     && a.tag_rect == b.tag_rect
                     && a.tag_text_rect == b.tag_text_rect
@@ -831,13 +961,161 @@ impl DockLayout {
             })
     }
 
+    fn ws_main_start(&self, ws: &DockWorkspace) -> f64 {
+        if self.is_vertical {
+            ws.rect.y()
+        } else {
+            ws.rect.x()
+        }
+    }
+
+    fn ws_main_end(&self, ws: &DockWorkspace) -> f64 {
+        if self.is_vertical {
+            ws.rect.y() + ws.rect.height()
+        } else {
+            ws.rect.x() + ws.rect.width()
+        }
+    }
+
+    fn workspace_edge_inset(&self, ws: &DockWorkspace, trailing: bool) -> f64 {
+        let edge = if trailing {
+            self.ws_main_end(ws)
+        } else {
+            self.ws_main_start(ws)
+        };
+        let item_centers = ws
+            .windows
+            .iter()
+            .map(|win| win.rect)
+            .chain(ws.placeholder.map(|ph| ph.rect))
+            .map(|rect| {
+                if self.is_vertical {
+                    rect.y() + rect.height() / 2.0
+                } else {
+                    rect.x() + rect.width() / 2.0
+                }
+            });
+        let nearest_dist = item_centers
+            .map(|center| (center - edge).abs())
+            .min_by(f64::total_cmp)
+            .unwrap_or_else(|| {
+                let len = if self.is_vertical {
+                    ws.rect.height()
+                } else {
+                    ws.rect.width()
+                };
+                len / 2.0
+            });
+        let half = nearest_dist * 0.5;
+        if half < 4.0 {
+            half.max(0.0)
+        } else {
+            half.min(12.0)
+        }
+    }
+
+    fn find_new_workspace_boundary(&self, pointer_main: f64) -> Option<u64> {
+        let dock_start = if self.is_vertical {
+            self.rect.y()
+        } else {
+            self.rect.x()
+        };
+
+        if let Some(first) = self.workspaces.first() {
+            if first.virtual_before.is_none() && !first.is_unnamed_empty {
+                if let Some(first_id) = first.id {
+                    let first_start = self.ws_main_start(first);
+                    let inset = self.workspace_edge_inset(first, false);
+                    if pointer_main >= dock_start && pointer_main <= first_start + inset {
+                        return Some(first_id);
+                    }
+                }
+            }
+        }
+
+        for pair in self.workspaces.windows(2) {
+            let (prev, next) = (&pair[0], &pair[1]);
+            if prev.virtual_before.is_some()
+                || next.virtual_before.is_some()
+                || prev.is_unnamed_empty
+                || next.is_unnamed_empty
+            {
+                continue;
+            }
+            let Some(next_id) = next.id else {
+                continue;
+            };
+            let prev_end = self.ws_main_end(prev);
+            let next_start = self.ws_main_start(next);
+            let prev_inset = self.workspace_edge_inset(prev, true);
+            let next_inset = self.workspace_edge_inset(next, false);
+            if pointer_main >= prev_end - prev_inset && pointer_main <= next_start + next_inset {
+                return Some(next_id);
+            }
+        }
+
+        None
+    }
+
+    fn find_drop_workspace_ref(&self, x: f64, y: f64) -> Option<&DockWorkspace> {
+        if let Some(ws) = self.workspaces.iter().find(|ws| ws.contains(x, y)) {
+            return Some(ws);
+        }
+        let pointer_main = if self.is_vertical { y } else { x };
+        self.workspaces
+            .iter()
+            .filter(|ws| ws.id.is_some() || ws.virtual_before.is_some())
+            .map(|ws| {
+                let start = self.ws_main_start(ws);
+                let end = self.ws_main_end(ws);
+                let dist = if pointer_main < start {
+                    start - pointer_main
+                } else if pointer_main > end {
+                    pointer_main - end
+                } else {
+                    0.0
+                };
+                (ws, dist)
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(ws, _)| ws)
+    }
+
     pub fn find_drop_target(&self, x: f64, y: f64) -> Option<DragTarget> {
-        let workspace_id = self.find_drop_workspace(x, y)?;
-        let ws = self
+        let inside_dock = x >= self.rect.x()
+            && x <= self.rect.x() + self.rect.width()
+            && y >= self.rect.y()
+            && y <= self.rect.y() + self.rect.height();
+        if !inside_dock || self.workspaces.is_empty() {
+            return None;
+        }
+        let pointer_main = if self.is_vertical { y } else { x };
+
+        if let Some(ws) = self
             .workspaces
             .iter()
-            .find(|ws| ws.id == Some(workspace_id))?;
-        let pointer_main = if self.is_vertical { y } else { x };
+            .find(|ws| ws.virtual_before.is_some() && ws.contains(x, y))
+        {
+            return ws
+                .virtual_before
+                .map(|before_workspace_id| DragTarget::NewWorkspace {
+                    before_workspace_id,
+                });
+        }
+
+        if let Some(before_workspace_id) = self.find_new_workspace_boundary(pointer_main) {
+            return Some(DragTarget::NewWorkspace {
+                before_workspace_id,
+            });
+        }
+
+        let ws = self.find_drop_workspace_ref(x, y)?;
+        if let Some(before_workspace_id) = ws.virtual_before {
+            return Some(DragTarget::NewWorkspace {
+                before_workspace_id,
+            });
+        }
+        let workspace_id = ws.id?;
         let index = ws
             .windows
             .iter()
@@ -850,57 +1128,43 @@ impl DockLayout {
                 mid < pointer_main
             })
             .count();
-        Some(DragTarget {
+        Some(DragTarget::Workspace {
             workspace_id,
             index,
         })
     }
 
-    pub fn find_drop_workspace(&self, x: f64, y: f64) -> Option<u64> {
-        if let Some(ws) = self.workspaces.iter().find(|ws| ws.contains(x, y)) {
-            return ws.id;
-        }
-        let inside_dock = x >= self.rect.x()
-            && x <= self.rect.x() + self.rect.width()
-            && y >= self.rect.y()
-            && y <= self.rect.y() + self.rect.height();
-        if !inside_dock {
-            return None;
-        }
-        let pointer_main = if self.is_vertical { y } else { x };
-        self.workspaces
+    pub fn target_main_center(&self, target: DragTarget) -> Option<f64> {
+        let key = target.workspace_key();
+        if let Some(ws) = self
+            .workspaces
             .iter()
-            .filter_map(|ws| {
-                let id = ws.id?;
-                let (start, end) = if self.is_vertical {
-                    (ws.rect.y(), ws.rect.y() + ws.rect.height())
-                } else {
-                    (ws.rect.x(), ws.rect.x() + ws.rect.width())
-                };
-                let dist = if pointer_main < start {
-                    start - pointer_main
-                } else if pointer_main > end {
-                    pointer_main - end
-                } else {
-                    0.0
-                };
-                Some((id, dist))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _)| id)
-    }
-
-    pub fn workspace_main_center(&self, workspace_id: u64) -> Option<f64> {
-        self.workspaces
-            .iter()
-            .find(|ws| ws.id == Some(workspace_id))
-            .map(|ws| {
-                if self.is_vertical {
-                    ws.rect.y() + ws.rect.height() / 2.0
-                } else {
-                    ws.rect.x() + ws.rect.width() / 2.0
-                }
-            })
+            .chain(&self.departing_workspaces)
+            .find(|ws| ws.key() == key)
+        {
+            return Some(if self.is_vertical {
+                ws.rect.y() + ws.rect.height() / 2.0
+            } else {
+                ws.rect.x() + ws.rect.width() / 2.0
+            });
+        }
+        if let DragTarget::NewWorkspace {
+            before_workspace_id,
+        } = target
+        {
+            let pos = self
+                .workspaces
+                .iter()
+                .position(|ws| ws.id == Some(before_workspace_id))?;
+            let next_start = self.ws_main_start(&self.workspaces[pos]);
+            return Some(if pos > 0 {
+                let prev_end = self.ws_main_end(&self.workspaces[pos - 1]);
+                (prev_end + next_start) / 2.0
+            } else {
+                next_start
+            });
+        }
+        None
     }
 }
 
@@ -951,9 +1215,11 @@ fn interpolate_separator(
         (false, true) => {
             interpolate_rect(collapse_separator(target, is_vertical), target, progress)
         }
-        (true, false) => {
-            interpolate_rect(previous, collapse_separator(previous, is_vertical), progress)
-        }
+        (true, false) => interpolate_rect(
+            previous,
+            collapse_separator(previous, is_vertical),
+            progress,
+        ),
         (false, false) => Rectangle::new(0.0, 0.0, 0.0, 0.0),
     }
 }
@@ -994,8 +1260,8 @@ fn interpolate_placeholder(
 pub(super) struct Transition {
     source_rect: Rectangle,
     source_selection: Option<FocusOutline>,
-    workspaces: HashMap<Option<u64>, DockWorkspace>,
-    appearing_anchors: HashMap<Option<u64>, Rectangle>,
+    workspaces: HashMap<WorkspaceKey, DockWorkspace>,
+    appearing_anchors: HashMap<WorkspaceKey, Rectangle>,
     departing_workspaces: Vec<(DockWorkspace, Rectangle)>,
     windows: HashMap<u64, DockWindow>,
     pub target: DockLayout,
@@ -1005,29 +1271,30 @@ impl Transition {
     pub fn new(from: DockLayout, target: DockLayout) -> Self {
         let is_vertical = target.is_vertical;
         let mut windows = HashMap::new();
-        let target_rects: HashMap<Option<u64>, Rectangle> = target
+        let target_rects: HashMap<WorkspaceKey, Rectangle> = target
             .workspaces
             .iter()
-            .map(|ws| (ws.id, ws.rect))
+            .map(|ws| (ws.key(), ws.rect))
             .collect();
 
         // Preserve order of `from.workspaces` so departing workspaces can find their neighbor anchor.
-        let from_order: Vec<(Option<u64>, Rectangle)> = from
+        let from_order: Vec<(WorkspaceKey, Rectangle)> = from
             .workspaces
             .iter()
-            .map(|ws| (ws.id, ws.rect))
+            .map(|ws| (ws.key(), ws.rect))
             .collect();
 
-        let mut workspaces: HashMap<Option<u64>, DockWorkspace> = HashMap::new();
+        let mut workspaces: HashMap<WorkspaceKey, DockWorkspace> = HashMap::new();
         let mut departing_workspaces = Vec::new();
         for (idx, mut ws) in from.workspaces.into_iter().enumerate() {
+            let key = ws.key();
             windows.extend(
                 std::mem::take(&mut ws.windows)
                     .into_iter()
                     .map(|win| (win.id, win)),
             );
-            if target_rects.contains_key(&ws.id) {
-                workspaces.insert(ws.id, ws);
+            if target_rects.contains_key(&key) {
+                workspaces.insert(key, ws);
             } else {
                 // Find the closest surviving neighbor to collapse toward.
                 let anchor = from_order[..idx]
@@ -1047,29 +1314,31 @@ impl Transition {
         }
         // If a previously departing workspace is re-appearing mid-flight, resume from it seamlessly.
         for ws in from.departing_workspaces {
-            if target_rects.contains_key(&ws.id) {
-                workspaces.entry(ws.id).or_insert(ws);
+            let key = ws.key();
+            if target_rects.contains_key(&key) {
+                workspaces.entry(key).or_insert(ws);
             }
         }
 
         let mut appearing_anchors = HashMap::new();
         for (idx, ws) in target.workspaces.iter().enumerate() {
-            if workspaces.contains_key(&ws.id) {
+            let key = ws.key();
+            if workspaces.contains_key(&key) {
                 continue;
             }
             let anchor = target.workspaces[..idx]
                 .iter()
                 .rev()
-                .find_map(|prev| workspaces.get(&prev.id))
+                .find_map(|prev| workspaces.get(&prev.key()))
                 .map(|prev| collapse_workspace_edge(prev.rect, is_vertical, true))
                 .or_else(|| {
                     target.workspaces[idx + 1..]
                         .iter()
-                        .find_map(|next| workspaces.get(&next.id))
+                        .find_map(|next| workspaces.get(&next.key()))
                         .map(|next| collapse_workspace_edge(next.rect, is_vertical, false))
                 })
                 .unwrap_or_else(|| collapse_workspace_edge(ws.rect, is_vertical, false));
-            appearing_anchors.insert(ws.id, anchor);
+            appearing_anchors.insert(key, anchor);
         }
 
         Self {
@@ -1089,7 +1358,8 @@ impl Transition {
         let is_vertical = self.target.is_vertical;
         layout.rect = interpolate_rect(self.source_rect, self.target.rect, progress);
         for (workspace, target) in layout.workspaces.iter_mut().zip(&self.target.workspaces) {
-            if let Some(previous) = self.workspaces.get(&workspace.id) {
+            let key = workspace.key();
+            if let Some(previous) = self.workspaces.get(&key) {
                 workspace.status_rect = target.status_rect;
                 workspace.rect = interpolate_rect(previous.rect, target.rect, progress);
                 workspace.tag_rect = interpolate_rect(previous.tag_rect, target.tag_rect, progress);
@@ -1126,7 +1396,7 @@ impl Transition {
                     is_vertical,
                     progress,
                 );
-            } else if let Some(&anchor) = self.appearing_anchors.get(&workspace.id) {
+            } else if let Some(&anchor) = self.appearing_anchors.get(&key) {
                 workspace.rect = interpolate_rect(anchor, target.rect, progress);
                 workspace.tag_rect = interpolate_rect(
                     collapse_rect_to_anchor(target.tag_rect, anchor, is_vertical),
@@ -1809,7 +2079,7 @@ mod tests {
                 vertical,
                 Some(DragLayoutInfo {
                     dragged_window_id: 1,
-                    target: Some(DragTarget {
+                    target: Some(DragTarget::Workspace {
                         workspace_id: 20,
                         index: 0,
                     }),
@@ -1833,13 +2103,11 @@ mod tests {
             // Transition from idle -> drag animates appearing workspaces (opacity 0 -> 1, growing rect).
             let appear_mid = DockLayout::interpolate(&idle, &dragging_empty, 0.5);
             assert!((appear_mid.workspaces[1].opacity - 0.5).abs() < 1e-6);
-            assert!(
-                if vertical {
-                    appear_mid.workspaces[1].rect.height() < ws20.rect.height()
-                } else {
-                    appear_mid.workspaces[1].rect.width() < ws20.rect.width()
-                }
-            );
+            assert!(if vertical {
+                appear_mid.workspaces[1].rect.height() < ws20.rect.height()
+            } else {
+                appear_mid.workspaces[1].rect.width() < ws20.rect.width()
+            });
 
             // Hovering non-empty workspace 30 at index 0 inserts an active placeholder before its window.
             let dragging_non_empty = DockLayout::calculate_with_drag(
@@ -1850,7 +2118,7 @@ mod tests {
                 vertical,
                 Some(DragLayoutInfo {
                     dragged_window_id: 1,
-                    target: Some(DragTarget {
+                    target: Some(DragTarget::Workspace {
                         workspace_id: 30,
                         index: 0,
                     }),
@@ -1926,7 +2194,7 @@ mod tests {
             true,
             Some(DragLayoutInfo {
                 dragged_window_id: 1,
-                target: Some(DragTarget {
+                target: Some(DragTarget::Workspace {
                     workspace_id: 10,
                     index: 0,
                 }),
@@ -2000,12 +2268,14 @@ mod tests {
         for vertical in [false, true] {
             data.windows[2].is_focused = true;
             data.windows[3].is_focused = false;
-            let on_qq = DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, vertical);
+            let on_qq =
+                DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, vertical);
             let target_qq = &on_qq.workspaces[2].windows[0];
 
             data.windows[2].is_focused = false;
             data.windows[3].is_focused = true;
-            let on_dt = DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, vertical);
+            let on_dt =
+                DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, vertical);
 
             // Mid-flight away from QQ: unfocused title must not drift toward (0, 0).
             let mid_away = DockLayout::interpolate(&on_qq, &on_dt, 0.8);
@@ -2106,5 +2376,248 @@ mod tests {
                 assert!(sep.y() >= target_sep.y());
             }
         }
+    }
+
+    #[test]
+    fn drag_between_workspaces_animates_virtual_new_workspace_before_next_workspace() {
+        let mut config = DockConfig::default();
+        config.workspaces.show_titles = true;
+        let data = DockData {
+            workspaces: [(10, 1, Some("code")), (20, 2, Some("web")), (30, 3, None)]
+                .into_iter()
+                .map(|(id, idx, name)| {
+                    (
+                        id,
+                        DockWorkspaceData {
+                            id,
+                            idx,
+                            name: name.map(Into::into),
+                            output: Some("A".into()),
+                            is_active: id == 10,
+                            is_focused: id == 10,
+                        },
+                    )
+                })
+                .collect(),
+            windows: vec![
+                DockWindowData {
+                    id: 1,
+                    workspace_id: Some(10),
+                    app_id: None,
+                    title: Some("Editor".into()),
+                    is_focused: true,
+                    is_floating: false,
+                    is_urgent: false,
+                },
+                DockWindowData {
+                    id: 2,
+                    workspace_id: Some(10),
+                    app_id: None,
+                    title: Some("Terminal".into()),
+                    is_focused: false,
+                    is_floating: false,
+                    is_urgent: false,
+                },
+                DockWindowData {
+                    id: 3,
+                    workspace_id: Some(20),
+                    app_id: None,
+                    title: Some("Browser".into()),
+                    is_focused: false,
+                    is_floating: false,
+                    is_urgent: false,
+                },
+            ],
+        };
+        let mut fonts = FontSystem::new();
+        for vertical in [false, true] {
+            for gap in [0.0, 12.0] {
+                config.workspaces.gap = gap;
+                let on_ws10 = DockLayout::calculate_with_drag(
+                    &data,
+                    &config,
+                    &HashMap::new(),
+                    &mut fonts,
+                    vertical,
+                    Some(DragLayoutInfo {
+                        dragged_window_id: 1,
+                        target: Some(DragTarget::Workspace {
+                            workspace_id: 10,
+                            index: 1,
+                        }),
+                    }),
+                );
+                let ws10 = &on_ws10.workspaces[0];
+                let ws20 = &on_ws10.workspaces[1];
+                // Pointer in the boundary between WS 10 and WS 20 targets NewWorkspace before WS 20.
+                let between = if vertical {
+                    (
+                        ws10.rect.x() + ws10.rect.width() / 2.0,
+                        (ws10.rect.y() + ws10.rect.height() + ws20.rect.y()) / 2.0,
+                    )
+                } else {
+                    (
+                        (ws10.rect.x() + ws10.rect.width() + ws20.rect.x()) / 2.0,
+                        ws10.rect.y() + ws10.rect.height() / 2.0,
+                    )
+                };
+                assert_eq!(
+                    on_ws10.find_drop_target(between.0, between.1),
+                    Some(DragTarget::NewWorkspace {
+                        before_workspace_id: 20
+                    })
+                );
+
+                // Pointer at the leading edge before WS 10 targets NewWorkspace before WS 10.
+                let leading = if vertical {
+                    (ws10.rect.x() + ws10.rect.width() / 2.0, ws10.rect.y() + 1.0)
+                } else {
+                    (
+                        ws10.rect.x() + 1.0,
+                        ws10.rect.y() + ws10.rect.height() / 2.0,
+                    )
+                };
+                assert_eq!(
+                    on_ws10.find_drop_target(leading.0, leading.1),
+                    Some(DragTarget::NewWorkspace {
+                        before_workspace_id: 10
+                    })
+                );
+
+                // Boundary between WS 20 and unnamed empty WS 30 does NOT spawn a redundant virtual workspace.
+                let ws30 = &on_ws10.workspaces[2];
+                let gap_before_empty = if vertical {
+                    (
+                        ws30.rect.x() + ws30.rect.width() / 2.0,
+                        (ws20.rect.y() + ws20.rect.height() + ws30.rect.y()) / 2.0,
+                    )
+                } else {
+                    (
+                        (ws20.rect.x() + ws20.rect.width() + ws30.rect.x()) / 2.0,
+                        ws30.rect.y() + ws30.rect.height() / 2.0,
+                    )
+                };
+                assert!(matches!(
+                    on_ws10.find_drop_target(gap_before_empty.0, gap_before_empty.1),
+                    Some(DragTarget::Workspace { .. })
+                ));
+
+                // Layout with NewWorkspace(before: 20) inserts virtual workspace at index 1 with only an active placeholder.
+                let with_virtual = DockLayout::calculate_with_drag(
+                    &data,
+                    &config,
+                    &HashMap::new(),
+                    &mut fonts,
+                    vertical,
+                    Some(DragLayoutInfo {
+                        dragged_window_id: 1,
+                        target: Some(DragTarget::NewWorkspace {
+                            before_workspace_id: 20,
+                        }),
+                    }),
+                );
+                assert_eq!(with_virtual.workspaces.len(), 4);
+                let virt = &with_virtual.workspaces[1];
+                assert_eq!(virt.virtual_before, Some(20));
+                assert_eq!(virt.tag_name.as_deref(), Some("+ WS"));
+                assert!(virt.windows.is_empty());
+                assert!(virt.placeholder.unwrap().active);
+
+                // Transition WS 10 -> virtual animates virtual workspace appearing (opacity 0 -> 1).
+                let appear_mid = DockLayout::interpolate(&on_ws10, &with_virtual, 0.5);
+                assert!((appear_mid.workspaces[1].opacity - 0.5).abs() < 1e-6);
+
+                // Transition virtual -> WS 20 moves virtual workspace to departing_workspaces fading out.
+                let on_ws20 = DockLayout::calculate_with_drag(
+                    &data,
+                    &config,
+                    &HashMap::new(),
+                    &mut fonts,
+                    vertical,
+                    Some(DragLayoutInfo {
+                        dragged_window_id: 1,
+                        target: Some(DragTarget::Workspace {
+                            workspace_id: 20,
+                            index: 0,
+                        }),
+                    }),
+                );
+                let depart_mid = DockLayout::interpolate(&with_virtual, &on_ws20, 0.5);
+                assert_eq!(depart_mid.departing_workspaces.len(), 1);
+                assert_eq!(depart_mid.departing_workspaces[0].virtual_before, Some(20));
+                assert!((depart_mid.departing_workspaces[0].opacity - 0.5).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn named_empty_workspace_still_allows_adjacent_new_workspace_slot() {
+        let config = DockConfig::default();
+        let data = DockData {
+            workspaces: [(10, 1, Some("code")), (20, 2, Some("notes")), (30, 3, None)]
+                .into_iter()
+                .map(|(id, idx, name)| {
+                    (
+                        id,
+                        DockWorkspaceData {
+                            id,
+                            idx,
+                            name: name.map(Into::into),
+                            output: Some("A".into()),
+                            is_active: id == 10,
+                            is_focused: id == 10,
+                        },
+                    )
+                })
+                .collect(),
+            windows: vec![
+                DockWindowData {
+                    id: 1,
+                    workspace_id: Some(10),
+                    app_id: None,
+                    title: Some("Editor".into()),
+                    is_focused: true,
+                    is_floating: false,
+                    is_urgent: false,
+                },
+                DockWindowData {
+                    id: 2,
+                    workspace_id: Some(10),
+                    app_id: None,
+                    title: Some("Term".into()),
+                    is_focused: false,
+                    is_floating: false,
+                    is_urgent: false,
+                },
+            ],
+        };
+        let mut fonts = FontSystem::new();
+        let layout = DockLayout::calculate_with_drag(
+            &data,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            Some(DragLayoutInfo {
+                dragged_window_id: 1,
+                target: Some(DragTarget::Workspace {
+                    workspace_id: 10,
+                    index: 1,
+                }),
+            }),
+        );
+        // WS 20 is empty but named ("notes"), so the boundary between WS 10 and WS 20 is valid.
+        let ws10 = &layout.workspaces[0];
+        let ws20 = &layout.workspaces[1];
+        let between = (
+            (ws10.rect.x() + ws10.rect.width() + ws20.rect.x()) / 2.0,
+            ws10.rect.y() + ws10.rect.height() / 2.0,
+        );
+        assert_eq!(
+            layout.find_drop_target(between.0, between.1),
+            Some(DragTarget::NewWorkspace {
+                before_workspace_id: 20
+            })
+        );
     }
 }

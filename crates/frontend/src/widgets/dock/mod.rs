@@ -1,5 +1,5 @@
-pub mod draw;
 mod drag;
+pub mod draw;
 mod focus;
 mod hover;
 pub mod layout;
@@ -231,8 +231,10 @@ impl DockCtx {
 
     fn render(&mut self, fonts: &mut FontSystem) -> ImageSurface {
         self.update_layout(fonts);
-        self.drag
-            .sync_layout_size((self.last_layout.rect.width(), self.last_layout.rect.height()));
+        self.drag.sync_layout_size((
+            self.last_layout.rect.width(),
+            self.last_layout.rect.height(),
+        ));
         let hover_pos = (!self.drag.is_active())
             .then_some(self.pointer_position)
             .flatten();
@@ -330,7 +332,10 @@ impl WidgetContext for DockCtx {
                             ws_id,
                             win_idx,
                             (x, y),
-                            (self.last_layout.rect.width(), self.last_layout.rect.height()),
+                            (
+                                self.last_layout.rect.width(),
+                                self.last_layout.rect.height(),
+                            ),
                         );
                         return hover_changed;
                     } else if is_middle && !self.drag.is_active() {
@@ -343,22 +348,36 @@ impl WidgetContext for DockCtx {
             MouseEvent::Release((x, y), button) => {
                 self.pointer_position = Some((x, y));
                 if button == 272 {
-                    match self.drag.release((x, y), &self.last_layout) {
+                    match self
+                        .drag
+                        .release((x, y), &self.last_layout, self.transition.is_some())
+                    {
                         drag::ReleaseOutcome::Click(id) => {
                             self.focus_requests.request(id);
                             self.handler.focus_window(id);
                             return true;
                         }
-                        drag::ReleaseOutcome::Drop {
-                            window_id,
-                            target_workspace,
-                            target_index,
-                        } => {
-                            self.handler.move_window_to_workspace(
-                                window_id,
-                                target_workspace,
-                                target_index,
-                            );
+                        drag::ReleaseOutcome::Drop { window_id, target } => {
+                            match target {
+                                layout::DragTarget::Workspace {
+                                    workspace_id,
+                                    index,
+                                } => {
+                                    self.handler.move_window_to_workspace(
+                                        window_id,
+                                        workspace_id,
+                                        index,
+                                    );
+                                }
+                                layout::DragTarget::NewWorkspace {
+                                    before_workspace_id,
+                                } => {
+                                    self.handler.move_window_to_new_workspace(
+                                        window_id,
+                                        before_workspace_id,
+                                    );
+                                }
+                            }
                             self.dock_data.borrow_mut().layout_dirty = true;
                             return true;
                         }
@@ -424,12 +443,18 @@ pub fn init_widget(
     use smithay_client_toolkit::shell::wlr_layer::Anchor;
     let is_vertical = edge.contains(Anchor::LEFT) || edge.contains(Anchor::RIGHT);
     let anchor_shift = (
-        match (anchor.contains(Anchor::LEFT), anchor.contains(Anchor::RIGHT)) {
+        match (
+            anchor.contains(Anchor::LEFT),
+            anchor.contains(Anchor::RIGHT),
+        ) {
             (true, false) => 0.0,
             (false, true) => 1.0,
             _ => 0.5,
         },
-        match (anchor.contains(Anchor::TOP), anchor.contains(Anchor::BOTTOM)) {
+        match (
+            anchor.contains(Anchor::TOP),
+            anchor.contains(Anchor::BOTTOM),
+        ) {
             (true, false) => 0.0,
             (false, true) => 1.0,
             _ => 0.5,
