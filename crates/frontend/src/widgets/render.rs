@@ -348,7 +348,7 @@ impl<K: Eq + Hash> TextCache<K> {
                         let mut low = 0;
                         let mut high = boundaries.len() - 1;
                         while low < high {
-                            let middle = (low + high + 1) / 2;
+                            let middle = (low + high).div_ceil(2);
                             let candidate = format!("{}…", &text[..boundaries[middle]]);
                             buffer.set_text(fonts, &candidate, &attrs, Shaping::Advanced);
                             buffer.shape_until_scroll(fonts, true);

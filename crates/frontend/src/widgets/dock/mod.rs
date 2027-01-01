@@ -251,12 +251,9 @@ impl DockCtx {
         }
     }
 
-    fn render(
-        &mut self,
-        fonts: &mut FontSystem,
-        swash: &mut SwashCache,
-        glyphs: &mut GlyphCache,
-    ) -> ImageSurface {
+    fn draw_child_widgets(&self) -> (Vec<ImageSurface>, Vec<ImageSurface>) {
+        // Child boxed widgets (`button`, `text`, `ring`, `tray`) acquire the shared
+        // `FontSystem` / render context themselves, so draw them before locking it.
         let start_surfaces: Vec<ImageSurface> = self
             .start_widgets
             .iter()
@@ -267,6 +264,17 @@ impl DockCtx {
             .iter()
             .map(|w| w.borrow_mut().draw())
             .collect();
+        (start_surfaces, end_surfaces)
+    }
+
+    fn render(
+        &mut self,
+        start_surfaces: &[ImageSurface],
+        end_surfaces: &[ImageSurface],
+        fonts: &mut FontSystem,
+        swash: &mut SwashCache,
+        glyphs: &mut GlyphCache,
+    ) -> ImageSurface {
         let start_sizes: Vec<(f64, f64)> = start_surfaces
             .iter()
             .map(|s| (s.width() as f64, s.height() as f64))
@@ -307,8 +315,8 @@ impl DockCtx {
         let height = self.last_layout.rect.height().ceil().max(1.0) as i32;
         let surface = self.frames.next(width, height);
         let widget_surfaces = draw::DockWidgetSurfaces {
-            start: &start_surfaces,
-            end: &end_surfaces,
+            start: start_surfaces,
+            end: end_surfaces,
         };
         draw::paint(
             &surface,
@@ -329,7 +337,10 @@ impl DockCtx {
 
 impl WidgetContext for DockCtx {
     fn redraw(&mut self) -> ImageSurface {
-        with_render_context(|fonts, swash, glyphs| self.render(fonts, swash, glyphs))
+        let (start_surfaces, end_surfaces) = self.draw_child_widgets();
+        with_render_context(|fonts, swash, glyphs| {
+            self.render(&start_surfaces, &end_surfaces, fonts, swash, glyphs)
+        })
     }
 
     fn on_mouse_event(&mut self, _data: &MouseStateData, event: MouseEvent) -> bool {
@@ -753,5 +764,42 @@ mod tests {
         state.receive(Arc::new(data));
         state.receive(state.data.clone());
         assert!(state.layout_dirty && !state.titles_dirty);
+    }
+
+    #[test]
+    fn dock_redraw_with_text_and_render_child_widgets_does_not_deadlock() {
+        use crate::animation::AnimationList;
+        use crate::widgets::boxed::{BoxedWidget, BoxedWidgetCtx};
+        use std::cell::Cell;
+
+        #[derive(Debug)]
+        struct TextAndRenderChild;
+        impl BoxedWidget for TextAndRenderChild {
+            fn content(&mut self) -> ImageSurface {
+                let _ = util::text::draw_text(
+                    "ok",
+                    util::text::TextConfig::new(
+                        cosmic_text::Family::SansSerif,
+                        None,
+                        cosmic_text::Color::rgba(255, 255, 255, 255),
+                        12,
+                    ),
+                );
+                with_render_context(|_, _, _| {
+                    ImageSurface::create(cairo::Format::ARgb32, 16, 16).unwrap()
+                })
+            }
+        }
+
+        let child = BoxedWidgetCtx::new(
+            TextAndRenderChild,
+            AnimationList::new(),
+            Rc::new(Cell::new(true)),
+        )
+        .make_rc();
+        // Mirrors DockCtx::redraw(): draw child widgets first, then acquire shared render context.
+        let surf = child.borrow_mut().draw();
+        assert_eq!((surf.width(), surf.height()), (16, 16));
+        with_render_context(|_, _, _| {});
     }
 }
