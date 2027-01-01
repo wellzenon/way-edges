@@ -3,14 +3,10 @@ use std::{collections::HashMap, ops::Deref, sync::Arc};
 use backend::tray::{item::Tray, TrayMap};
 use cairo::ImageSurface;
 
-use config::def::widgets::wrapbox::tray::TrayConfig;
+use config::def::widgets::boxed::tray::TrayConfig;
 use util::Or;
 
-use crate::{
-    animation::AnimationList,
-    mouse_state::MouseEvent,
-    widgets::wrapbox::grid::GridBox,
-};
+use crate::{animation::AnimationList, mouse_state::MouseEvent, widgets::boxed::grid::GridBox};
 
 use super::item::TrayState;
 
@@ -462,7 +458,12 @@ mod tests {
 
         // Hover t1's menu item (row 0 below 20px icon + 6px gap)
         let metrics = module.id_tray_map.get(&d1).unwrap().layout().test_metrics();
-        let y_ends = module.id_tray_map.get(&d1).unwrap().layout().menu_col_row_y_ends(0);
+        let y_ends = module
+            .id_tray_map
+            .get(&d1)
+            .unwrap()
+            .layout()
+            .menu_col_row_y_ends(0);
         let menu_pos = (
             10.0,
             (metrics.header_size.1 + metrics.gap_header_menu) as f64 + y_ends[0] / 2.0,
@@ -497,6 +498,9 @@ mod tests {
             .unwrap()
             .menu_state
             .hover_opacity(1);
-        assert!((opacity - 0.5).abs() < 0.05, "expected ~0.5 after Leave, got {opacity}");
+        assert!(
+            (opacity - 0.5).abs() < 0.05,
+            "expected ~0.5 after Leave, got {opacity}"
+        );
     }
 }

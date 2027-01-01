@@ -10,12 +10,12 @@ use std::{
 };
 
 use backend::tray::{init_tray_client, register_tray, TrayBackendHandle, TrayMsg};
-use config::def::widgets::wrapbox::tray::TrayConfig;
+use config::def::widgets::boxed::tray::TrayConfig;
 use module::{new_tray_module, TrayModule};
 
 use crate::{
     mouse_state::MouseEvent,
-    widgets::wrapbox::{box_traits::BoxedWidget, BoxTemporaryCtx},
+    widgets::boxed::{box_traits::BoxedWidget, BoxTemporaryCtx},
 };
 
 #[derive(Debug)]

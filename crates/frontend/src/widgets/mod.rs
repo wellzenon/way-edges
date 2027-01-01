@@ -2,6 +2,7 @@ use cairo::ImageSurface;
 
 use crate::mouse_state::{MouseEvent, MouseStateData};
 
+pub mod boxed;
 pub mod button;
 pub mod dock;
 pub mod slide;

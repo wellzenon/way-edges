@@ -9,12 +9,12 @@ use config::def::shared::KeyEventMap;
 use draw::RingDrawer;
 use interval_task::runner::Runner;
 
-use config::def::widgets::wrapbox::ring::RingConfig;
+use config::def::widgets::boxed::ring::RingConfig;
 use preset::RunnerResult;
 
 use crate::mouse_state::MouseEvent;
-use crate::widgets::wrapbox::box_traits::BoxedWidget;
-use crate::widgets::wrapbox::BoxTemporaryCtx;
+use crate::widgets::boxed::box_traits::BoxedWidget;
+use crate::widgets::boxed::BoxTemporaryCtx;
 
 #[derive(Debug)]
 pub struct RingCtx {

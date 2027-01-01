@@ -3,7 +3,7 @@ use std::f64::consts::PI;
 use backend::tray::item::{MenuItem, MenuType, Tray};
 use cairo::{Context, ImageSurface};
 
-use config::def::widgets::wrapbox::tray::{MenuDrawConfig, TrayConfig};
+use config::def::widgets::boxed::tray::{MenuDrawConfig, TrayConfig};
 use util::{
     color::cairo_set_color,
     draw::new_surface,

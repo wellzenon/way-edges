@@ -11,7 +11,7 @@ use backend::tray::{
     item::{MenuItem, RootMenu, Tray},
     tray_about_to_show_menuitem, tray_active_request,
 };
-use config::def::widgets::wrapbox::tray::TrayConfig;
+use config::def::widgets::boxed::tray::TrayConfig;
 
 use crate::{
     animation::{AnimationList, ToggleAnimationRc, ToggleDirection},
@@ -379,12 +379,7 @@ impl TrayState {
         }
     }
 
-    pub fn update_tray(
-        &mut self,
-        tray: &Tray,
-        conf: &TrayConfig,
-        animations: &mut AnimationList,
-    ) {
+    pub fn update_tray(&mut self, tray: &Tray, conf: &TrayConfig, animations: &mut AnimationList) {
         self.updated = true;
         self.tray_cache_data.menu_path = tray.menu_path.clone();
         if let Some(menu) = tray.menu.as_ref() {
@@ -790,10 +785,19 @@ mod tests {
             vec![leaf_item(1, "First Entry"), leaf_item(2, "Second Entry")],
         );
         let mut animations = AnimationList::new();
-        let mut state = TrayState::new(Arc::new("tray".into()), &tray, &conf, &mut animations, false);
+        let mut state = TrayState::new(
+            Arc::new("tray".into()),
+            &tray,
+            &conf,
+            &mut animations,
+            false,
+        );
 
         let closed = state.draw(&tray, &conf, &mut animations);
-        assert_eq!((closed.width(), closed.height()), (conf.icon_size, conf.icon_size));
+        assert_eq!(
+            (closed.width(), closed.height()),
+            (conf.icon_size, conf.icon_size)
+        );
         assert!(!state.has_in_progress_animation());
         assert!(!animations.has_in_progress());
 
@@ -875,7 +879,10 @@ mod tests {
         assert!(!zero_state.has_in_progress_animation());
         assert!(!zero_anims.has_in_progress());
         let zero_open = zero_state.draw(&tray, &zero_conf, &mut zero_anims);
-        assert_eq!((zero_open.width(), zero_open.height()), (full.width(), full.height()));
+        assert_eq!(
+            (zero_open.width(), zero_open.height()),
+            (full.width(), full.height())
+        );
     }
 
     #[test]
@@ -906,7 +913,13 @@ mod tests {
             ],
         );
         let mut animations = AnimationList::new();
-        let mut state = TrayState::new(Arc::new("tray".into()), &tray, &conf, &mut animations, false);
+        let mut state = TrayState::new(
+            Arc::new("tray".into()),
+            &tray,
+            &conf,
+            &mut animations,
+            false,
+        );
         let baseline_len = animations.len();
 
         // Open tray and settle
@@ -1027,7 +1040,13 @@ mod tests {
         let conf = test_config(250, 150);
         let tray = make_tray(None, vec![leaf_item(1, "First"), leaf_item(2, "Second")]);
         let mut animations = AnimationList::new();
-        let mut state = TrayState::new(Arc::new("tray".into()), &tray, &conf, &mut animations, false);
+        let mut state = TrayState::new(
+            Arc::new("tray".into()),
+            &tray,
+            &conf,
+            &mut animations,
+            false,
+        );
 
         let _ = state.draw(&tray, &conf, &mut animations);
         state.on_mouse_event(

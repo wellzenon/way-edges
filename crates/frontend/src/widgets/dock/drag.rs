@@ -22,7 +22,11 @@ pub(super) struct DragItem {
 }
 
 impl DragItem {
-    pub fn from_window(window: &DockWindow, workspace_id: Option<u64>, origin_index: usize) -> Self {
+    pub fn from_window(
+        window: &DockWindow,
+        workspace_id: Option<u64>,
+        origin_index: usize,
+    ) -> Self {
         Self {
             window_id: window.id,
             origin_workspace_id: workspace_id,
@@ -131,6 +135,10 @@ impl DragState {
         matches!(self.phase, DragPhase::Active(_))
     }
 
+    pub fn is_pending(&self) -> bool {
+        matches!(self.phase, DragPhase::Pending { .. })
+    }
+
     pub fn active(&self) -> Option<&ActiveDrag> {
         match &self.phase {
             DragPhase::Active(active) => Some(active),
@@ -154,10 +162,7 @@ impl DragState {
         layout_size: (f64, f64),
     ) {
         let item = DragItem::from_window(window, workspace_id, origin_index);
-        let grab_offset = (
-            press_pos.0 - window.rect.x(),
-            press_pos.1 - window.rect.y(),
-        );
+        let grab_offset = (press_pos.0 - window.rect.x(), press_pos.1 - window.rect.y());
         self.phase = DragPhase::Pending {
             item,
             press_pos,
@@ -489,7 +494,13 @@ mod tests {
         );
 
         let mut drag = DragState::default();
-        drag.press(win, Some(1), 0, start, (base.rect.width(), base.rect.height()));
+        drag.press(
+            win,
+            Some(1),
+            0,
+            start,
+            (base.rect.width(), base.rect.height()),
+        );
         drag.motion((start.0, start.1 + 10.0), &base, false);
 
         let drag_layout = DockLayout::calculate_with_drag(

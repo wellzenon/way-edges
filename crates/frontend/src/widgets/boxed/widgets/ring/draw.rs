@@ -1,6 +1,6 @@
 use cairo::{Format, ImageSurface};
 
-use config::def::widgets::wrapbox::ring::RingConfig;
+use config::def::widgets::boxed::ring::RingConfig;
 use cosmic_text::{Color, FamilyOwned};
 use util::color::cairo_set_color;
 use util::draw::{draw_fan, new_surface};
@@ -10,7 +10,7 @@ use util::text::{draw_text, TextConfig};
 use util::Z;
 
 use crate::animation::{calculate_transition, ToggleAnimationRc};
-use crate::widgets::wrapbox::BoxTemporaryCtx;
+use crate::widgets::boxed::BoxTemporaryCtx;
 
 use super::preset::RunnerResult;
 
