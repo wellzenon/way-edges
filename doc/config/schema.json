@@ -3,6 +3,9 @@
   "title": "Root",
   "type": "object",
   "properties": {
+    "session": {
+      "$ref": "#/$defs/SessionConfig"
+    },
     "widgets": {
       "type": "array",
       "items": {
@@ -175,6 +178,9 @@
         {
           "type": "object",
           "properties": {
+            "animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
             "font-family": {
               "type": "string",
               "default": "monospace",
@@ -198,6 +204,15 @@
             "header-menu-stack": {
               "$ref": "#/$defs/HeaderMenuStack"
             },
+            "hover-animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "hover-transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 150,
+              "minimum": 0
+            },
             "icon-size": {
               "type": "integer",
               "format": "int32",
@@ -212,6 +227,12 @@
             },
             "menu-draw-config": {
               "$ref": "#/$defs/MenuDrawConfig"
+            },
+            "transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 250,
+              "minimum": 0
             },
             "tray-gap": {
               "type": "integer",
@@ -402,6 +423,15 @@
         "grid-align": {
           "$ref": "#/$defs/Align"
         },
+        "hover-animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "hover-transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 160,
+          "minimum": 0
+        },
         "ignore-exclusive": {
           "type": "boolean",
           "default": false
@@ -451,6 +481,10 @@
           "format": "uint64",
           "default": 1500,
           "minimum": 0
+        },
+        "pop-on-focus-change": {
+          "type": "boolean",
+          "default": true
         },
         "position": {
           "type": [
@@ -994,6 +1028,52 @@
           ]
         }
       ]
+    },
+    "SessionConfig": {
+      "description": "Layout session persistence.\n\nWhen enabled, the backend keeps a JSONC snapshot of the Niri layout under\n`$XDG_STATE_HOME/way-edges/` and restores it on startup. The feature is\nopt-in so it never changes the behavior of existing configurations.",
+      "type": "object",
+      "properties": {
+        "auto-save": {
+          "type": "boolean",
+          "default": false
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "include-floating": {
+          "type": "boolean",
+          "default": true
+        },
+        "launch-missing": {
+          "type": "boolean",
+          "default": true
+        },
+        "restore-on-startup": {
+          "type": "boolean",
+          "default": true
+        },
+        "restore-timeout-ms": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 20000,
+          "minimum": 0
+        },
+        "save-delay-ms": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 800,
+          "minimum": 0
+        },
+        "state-file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
     },
     "ShowTitles": {
       "type": "string",

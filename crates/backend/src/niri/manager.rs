@@ -1,5 +1,5 @@
 use config::def::widgets::workspace::NiriConf;
-use niri_ipc::{Window, Workspace};
+use niri_ipc::{Action, Window, Workspace};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once, OnceLock, RwLock};
@@ -34,6 +34,7 @@ pub struct DataCache {
 pub struct NiriManager {
     pub cache: RwLock<DataCache>,
     needs_windows: AtomicBool,
+    session_active: AtomicBool,
 
     // Widget registries — centralized here to avoid separate unsafe global contexts.
     dock_registry: RwLock<DockRegistry>,
@@ -48,6 +49,7 @@ impl NiriManager {
         Self {
             cache: RwLock::new(DataCache::default()),
             needs_windows: AtomicBool::new(false),
+            session_active: AtomicBool::new(false),
             dock_registry: RwLock::new(DockRegistry::new()),
             workspace_registry: RwLock::new(WorkspaceCtx::new()),
             icon_cache: Arc::new(RwLock::new(HashMap::new())),
@@ -64,20 +66,13 @@ impl NiriManager {
         let cache = self.cache.write().unwrap();
         let mut registry = self.dock_registry.write().unwrap();
         let cb_id = registry.add_cb(cb);
-        let fetch_windows = !self.needs_windows.swap(true, Ordering::Relaxed);
+        let previous_wants_windows = self.wants_windows();
+        self.needs_windows.store(true, Ordering::Relaxed);
         drop(registry);
         drop(cache);
 
-        if fetch_windows {
-            get_backend_runtime_handle().spawn(async move {
-                if let Ok(mut conn) = Connection::make_connection().await {
-                    if let Ok(Ok(niri_ipc::Response::Windows(wins))) =
-                        conn.push_request(niri_ipc::Request::Windows).await
-                    {
-                        process_event_internal(Event::WindowsChanged { windows: wins }).await;
-                    }
-                }
-            });
+        if !previous_wants_windows {
+            self.fetch_windows_in_background();
         }
         self.notify(Changes {
             dock: true,
@@ -95,9 +90,69 @@ impl NiriManager {
         dock_registry.remove_cb(id);
         if dock_registry.is_empty() {
             self.needs_windows.store(false, Ordering::Relaxed);
-            cache.windows.clear();
+            if !self.session_active.load(Ordering::Relaxed) {
+                cache.windows.clear();
+            }
         }
         self.sync_icons(&dock_registry);
+    }
+
+    // ==========================================
+    // SESSION DEMAND
+    // ==========================================
+
+    /// Whether any component currently needs the window cache.
+    pub fn wants_windows(&self) -> bool {
+        self.needs_windows.load(Ordering::Relaxed) || self.session_active.load(Ordering::Relaxed)
+    }
+
+    /// Registers the layout session as a consumer of window events.
+    /// Fetches the initial window list if it was the first consumer.
+    pub fn set_session_active(&self, active: bool) {
+        let should_fetch = {
+            // Synchronize flag updates and cache clearing with dock registration/unregistration.
+            let mut cache = self.cache.write().unwrap();
+            let previous = self.wants_windows();
+            self.session_active.store(active, Ordering::Relaxed);
+            if !active && !self.needs_windows.load(Ordering::Relaxed) {
+                cache.windows.clear();
+            }
+            active && !previous
+        };
+        if should_fetch {
+            self.fetch_windows_in_background();
+        }
+    }
+
+    fn fetch_windows_in_background(&self) {
+        get_backend_runtime_handle().spawn(async move {
+            if let Ok(mut conn) = Connection::make_connection().await {
+                if let Ok(Ok(niri_ipc::Response::Windows(wins))) =
+                    conn.push_request(niri_ipc::Request::Windows).await
+                {
+                    log::debug!("session restore: fetched {} windows", wins.len());
+                    process_event_internal(Event::WindowsChanged { windows: wins }).await;
+                }
+            }
+        });
+    }
+
+    /// Fetches the current Niri outputs through a one-shot connection.
+    /// Used by the session snapshot to compute proportional window sizes.
+    pub async fn fetch_outputs() -> Option<HashMap<String, niri_ipc::Output>> {
+        let mut conn = Connection::make_connection().await.ok()?;
+        match conn.push_request(niri_ipc::Request::Outputs).await {
+            Ok(Ok(niri_ipc::Response::Outputs(outputs))) => Some(outputs),
+            Ok(Err(e)) => {
+                log::warn!("Niri refused the Outputs request: {e}");
+                None
+            }
+            Ok(_) => None,
+            Err(e) => {
+                log::warn!("Failed to fetch Niri outputs: {e}");
+                None
+            }
+        }
     }
 
     // ==========================================
@@ -242,11 +297,51 @@ impl NiriManager {
 
     /// Pushes an Action payload back to the Niri IPC socket (e.g. FocusWindow, CloseWindow).
     pub fn execute_action(&self, action: niri_ipc::Action) {
-        get_backend_runtime_handle().spawn(async move {
-            if let Ok(mut conn) = Connection::make_connection().await {
-                let _ = conn.push_request(niri_ipc::Request::Action(action)).await;
-            }
+        self.execute_actions(vec![action]);
+    }
+
+    /// Pushes a batch of actions through a single connection, preserving order.
+    /// Used by the session restore, where action order matters.
+    pub fn execute_actions(&self, actions: Vec<niri_ipc::Action>) {
+        if actions.is_empty() {
+            return;
+        }
+        log::debug!("niri: queueing {} actions", actions.len());
+        let sender = ACTION_SENDER.get_or_init(|| {
+            let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+            get_backend_runtime_handle().spawn(async move {
+                let mut conn: Option<Connection> = None;
+                while let Some(action) = receiver.recv().await {
+                    if conn.is_none() {
+                        conn = Connection::make_connection().await.ok();
+                    }
+                    let Some(connection) = conn.as_mut() else {
+                        log::warn!("niri action worker could not connect; dropping action");
+                        continue;
+                    };
+                    let result = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        connection.push_request(niri_ipc::Request::Action(action)),
+                    )
+                    .await;
+                    match result {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(error)) => {
+                            log::warn!("niri action failed: {error}");
+                            conn = None;
+                        }
+                        Err(_) => {
+                            log::warn!("niri action timed out; reconnecting");
+                            conn = None;
+                        }
+                    }
+                }
+            });
+            sender
         });
+        for action in actions {
+            let _ = sender.send(action);
+        }
     }
 
     /// Moves `window_id` to `workspace_id` at the 0-based `target_index` among the workspace's
@@ -469,6 +564,12 @@ pub fn get_workspace_by_index<'a>(
 
 static MANAGER: OnceLock<NiriManager> = OnceLock::new();
 static LISTENER: Once = Once::new();
+/// Serializes every action sent to Niri through one long-lived connection.
+///
+/// Ordering matters during session restore: workspace names must be set before
+/// windows are moved to those names. Spawning one connection per batch let
+/// batches race each other and produced partially applied restores.
+static ACTION_SENDER: OnceLock<tokio::sync::mpsc::UnboundedSender<Action>> = OnceLock::new();
 
 pub fn get_manager() -> &'static NiriManager {
     let manager = MANAGER.get_or_init(NiriManager::new);
@@ -498,9 +599,9 @@ fn start_listener() {
             process_event_internal(event).await;
         }
 
-        // If a dock was registered before the listener started, fetch windows immediately.
+        // If a dock or session was registered before the listener started, fetch windows immediately.
         let manager = get_manager();
-        if manager.needs_windows.load(Ordering::Relaxed) {
+        if manager.wants_windows() {
             if let Ok(Ok(niri_ipc::Response::Windows(wins))) =
                 connection.push_request(niri_ipc::Request::Windows).await
             {
@@ -553,8 +654,9 @@ pub async fn process_event_internal(e: Event) {
         .cache
         .write()
         .unwrap()
-        .apply_event(e, manager.needs_windows.load(Ordering::Relaxed));
+        .apply_event(e, manager.wants_windows());
     manager.notify(changes);
+    crate::session::notify_event();
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -992,5 +1094,34 @@ mod tests {
             serde_jsonrc::from_str(r#"{"WindowUrgencyChanged":{"id":1,"urgent":true}}"#).unwrap();
         cache.apply_event(event, true);
         assert!(cache.windows[&1].is_urgent);
+    }
+
+    #[test]
+    fn session_demand_preserves_window_cache_after_last_dock_unregisters() {
+        let manager = NiriManager::new();
+        let (tx, _rx) = channel();
+        let dock_id = manager.dock_registry.write().unwrap().add_cb(DockCB::new(
+            tx,
+            "A".into(),
+            16,
+            None,
+            None,
+        ));
+        manager.needs_windows.store(true, Ordering::Relaxed);
+        manager.session_active.store(true, Ordering::Relaxed);
+        manager
+            .cache
+            .write()
+            .unwrap()
+            .windows
+            .insert(1, window(1, 1, true));
+
+        manager.unregister_dock_callback(dock_id);
+        assert!(manager.wants_windows());
+        assert_eq!(manager.cache.read().unwrap().windows.len(), 1);
+
+        manager.set_session_active(false);
+        assert!(!manager.wants_windows());
+        assert!(manager.cache.read().unwrap().windows.is_empty());
     }
 }

@@ -74,9 +74,15 @@ impl Connection {
 
         buf.clear();
         let mut reader = BufReader::new(&mut self.0);
-        reader.read_line(&mut buf).await?;
+        if reader.read_line(&mut buf).await? == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Niri IPC socket closed",
+            ));
+        }
 
-        Ok(serde_jsonrc::from_str(buf.as_str()).unwrap())
+        serde_jsonrc::from_str(buf.as_str())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 }
 
@@ -105,5 +111,40 @@ mod tests {
         drop(peer);
         let err = listener.next_event(&mut String::new()).await.unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[tokio::test]
+    async fn push_request_returns_eof_when_socket_closes() {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        let mut conn = Connection(stream);
+        let closer = tokio::spawn(async move {
+            let mut req = String::new();
+            let mut reader = BufReader::new(&mut peer);
+            reader.read_line(&mut req).await.unwrap();
+        });
+        let err = conn
+            .push_request(niri_ipc::Request::Version)
+            .await
+            .unwrap_err();
+        closer.await.unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[tokio::test]
+    async fn push_request_returns_invalid_data_for_malformed_json() {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        let mut conn = Connection(stream);
+        let writer = tokio::spawn(async move {
+            let mut req = String::new();
+            let mut reader = BufReader::new(&mut peer);
+            reader.read_line(&mut req).await.unwrap();
+            peer.write_all(b"not-valid-json\n").await.unwrap();
+        });
+        let err = conn
+            .push_request(niri_ipc::Request::Version)
+            .await
+            .unwrap_err();
+        writer.await.unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 }

@@ -2,7 +2,10 @@ use crate::ipc::{get_ipc_sock, IPC_COMMAND_RELOAD};
 use crate::runtime::get_backend_runtime_handle;
 
 use super::{CommandBody, IPCCommand};
-use super::{IPC_COMMAND_QUIT, IPC_COMMAND_TOGGLE_PIN};
+use super::{
+    IPC_COMMAND_QUIT, IPC_COMMAND_SESSION_CLEAR, IPC_COMMAND_SESSION_RESTORE,
+    IPC_COMMAND_SESSION_SAVE, IPC_COMMAND_TOGGLE_PIN,
+};
 use std::path::Path;
 
 use calloop::channel::Sender;
@@ -45,6 +48,9 @@ fn deal_stream_in_background(stream: UnixStream, sender: Sender<IPCCommand>) {
             }
             IPC_COMMAND_QUIT => IPCCommand::Exit,
             IPC_COMMAND_RELOAD => IPCCommand::Reload,
+            IPC_COMMAND_SESSION_SAVE => IPCCommand::SessionSave,
+            IPC_COMMAND_SESSION_CLEAR => IPCCommand::SessionClear,
+            IPC_COMMAND_SESSION_RESTORE => IPCCommand::SessionRestore,
             _ => return Err("unknown command".to_string()),
         };
         log::info!("Receive ipc message: {ipc:?}");
