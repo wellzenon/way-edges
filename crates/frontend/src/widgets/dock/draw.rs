@@ -354,9 +354,17 @@ fn paint_text(
     cr.restore().unwrap();
 }
 
+#[derive(Debug, Default)]
+pub(super) struct DockWidgetSurfaces<'a> {
+    pub start: &'a [ImageSurface],
+    pub end: &'a [ImageSurface],
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint(
     surface: &ImageSurface,
     layout: &DockLayout,
+    widget_surfaces: &DockWidgetSurfaces<'_>,
     drag: Option<&ActiveDrag>,
     config: &DockConfig,
     icon_surface_cache: &HashMap<IconKey, ImageSurface>,
@@ -391,6 +399,27 @@ pub(super) fn paint(
         style.dock.border_color,
         config.color,
     );
+
+    if layout.start_separator_rect.width() > 0.0 && layout.start_separator_rect.height() > 0.0 {
+        draw_rounded_rect(
+            &cr,
+            &layout.start_separator_rect,
+            config.widgets_start.separator_radius,
+            0.0,
+            config.widgets_start.separator_color,
+            config.widgets_start.separator_color,
+        );
+    }
+    if layout.end_separator_rect.width() > 0.0 && layout.end_separator_rect.height() > 0.0 {
+        draw_rounded_rect(
+            &cr,
+            &layout.end_separator_rect,
+            config.widgets_end.separator_radius,
+            0.0,
+            config.widgets_end.separator_color,
+            config.widgets_end.separator_color,
+        );
+    }
 
     for wksp in layout.workspaces.iter().chain(&layout.departing_workspaces) {
         if wksp.opacity <= 0.001 {
@@ -747,6 +776,30 @@ pub(super) fn paint(
         }
     }
 
+    for (slot, widget_surface) in layout
+        .start_widgets
+        .iter()
+        .zip(widget_surfaces.start)
+        .chain(layout.end_widgets.iter().zip(widget_surfaces.end))
+    {
+        if slot.rect.width() <= 0.0
+            || slot.rect.height() <= 0.0
+            || widget_surface.width() <= 0
+            || widget_surface.height() <= 0
+        {
+            continue;
+        }
+        if cr.save().is_ok() {
+            if cr
+                .set_source_surface(widget_surface, slot.rect.x().floor(), slot.rect.y().floor())
+                .is_ok()
+            {
+                let _ = cr.paint();
+            }
+            let _ = cr.restore();
+        }
+    }
+
     if let Some(active_drag) = drag {
         let ghost = active_drag.ghost_rect();
         let item = &active_drag.item;
@@ -958,6 +1011,7 @@ mod tests {
                 paint(
                     &surface,
                     layout,
+                    &DockWidgetSurfaces::default(),
                     None,
                     &config,
                     &HashMap::new(),
@@ -1033,6 +1087,7 @@ mod tests {
         paint(
             &surface,
             &layout,
+            &DockWidgetSurfaces::default(),
             None,
             &config,
             &icons,
@@ -1141,6 +1196,7 @@ mod tests {
         paint(
             &surface,
             &layout,
+            &DockWidgetSurfaces::default(),
             Some(&active_drag),
             &config,
             &HashMap::new(),
@@ -1212,6 +1268,7 @@ mod tests {
         paint(
             &surface,
             &layout,
+            &DockWidgetSurfaces::default(),
             None,
             &config,
             &HashMap::new(),
@@ -1249,5 +1306,83 @@ mod tests {
             assert_eq!(pixel(sep.x() as usize, sep_y), (0, 0, 255));
             assert_eq!(pixel((sep.x() + 1.0) as usize, sep_y), (0, 0, 255));
         }
+    }
+
+    #[test]
+    fn paint_blits_start_and_end_widget_surfaces_and_separators() {
+        use crate::widgets::dock::layout::DockWidgetSizes;
+        use backend::dock::DockData;
+
+        let mut config = DockConfig::default();
+        config.color = Color::rgba(0, 0, 0, 255);
+        config.widgets_start.separator_width = 2.0;
+        config.widgets_start.separator_color = Color::rgba(0, 0, 255, 255);
+
+        let start_surf = ImageSurface::create(cairo::Format::ARgb32, 16, 16).unwrap();
+        {
+            let cr = Context::new(&start_surf).unwrap();
+            cr.set_source_rgb(1.0, 0.0, 0.0);
+            cr.paint().unwrap();
+        }
+        let end_surf = ImageSurface::create(cairo::Format::ARgb32, 16, 16).unwrap();
+        {
+            let cr = Context::new(&end_surf).unwrap();
+            cr.set_source_rgb(0.0, 1.0, 0.0);
+            cr.paint().unwrap();
+        }
+
+        let mut fonts = FontSystem::new();
+        let layout = DockLayout::calculate_with_widgets(
+            &DockData::default(),
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            DockWidgetSizes {
+                start: &[(16.0, 16.0)],
+                end: &[(16.0, 16.0)],
+            },
+        );
+        let mut surface = ImageSurface::create(
+            cairo::Format::ARgb32,
+            layout.rect.width().ceil() as i32,
+            layout.rect.height().ceil() as i32,
+        )
+        .unwrap();
+        paint(
+            &surface,
+            &layout,
+            &DockWidgetSurfaces {
+                start: &[start_surf],
+                end: &[end_surf],
+            },
+            None,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            &mut SwashCache::new(),
+            &mut GlyphCache::default(),
+            &mut TextCache::default(),
+        );
+
+        let stride = surface.stride() as usize;
+        let bytes = surface.data().unwrap();
+        let pixel = |x: usize, y: usize| {
+            u32::from_ne_bytes(
+                bytes[y * stride + x * 4..y * stride + x * 4 + 4]
+                    .try_into()
+                    .unwrap(),
+            ) & 0x00ff_ffff
+        };
+        let s = layout.start_widgets[0].rect;
+        let e = layout.end_widgets[0].rect;
+        assert_eq!(
+            pixel((s.x() + 8.0) as usize, (s.y() + 8.0) as usize),
+            0x00ff_0000
+        );
+        assert_eq!(
+            pixel((e.x() + 8.0) as usize, (e.y() + 8.0) as usize),
+            0x0000_ff00
+        );
     }
 }

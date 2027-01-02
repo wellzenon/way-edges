@@ -7,6 +7,7 @@ pub mod layout;
 use crate::animation::ToggleAnimationRc;
 use crate::mouse_state::{MouseEvent, MouseStateData};
 use crate::wayland::app::WidgetBuilder;
+use crate::widgets::boxed::{init_boxed_widget, BoxedWidgetCtxRc, BoxedWidgetRouter};
 use backend::dock::icons::{IconKey, IconStatus};
 use backend::dock::{DockCB, DockData, DockHandler};
 use cairo::{Format, ImageSurface};
@@ -20,7 +21,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::WidgetContext;
-use layout::{DockLayout, Transition, WidthCache};
+use layout::{DockLayout, DockWidgetSizes, Transition, WidgetSectionKind, WidthCache};
 
 // All Docks on the Wayland event loop share one font database.
 thread_local! {
@@ -81,6 +82,32 @@ impl DockState {
     }
 }
 
+#[derive(Debug, Default)]
+struct WidgetSizeCache {
+    start: Vec<(f64, f64)>,
+    end: Vec<(f64, f64)>,
+}
+
+impl WidgetSizeCache {
+    fn new(start_len: usize, end_len: usize) -> Self {
+        Self {
+            start: vec![(0.0, 0.0); start_len],
+            end: vec![(0.0, 0.0); end_len],
+        }
+    }
+
+    fn differs(&self, start: &[(f64, f64)], end: &[(f64, f64)]) -> bool {
+        self.start.as_slice() != start || self.end.as_slice() != end
+    }
+
+    fn update(&mut self, start: &[(f64, f64)], end: &[(f64, f64)]) {
+        self.start.clear();
+        self.start.extend_from_slice(start);
+        self.end.clear();
+        self.end.extend_from_slice(end);
+    }
+}
+
 #[derive(Debug)]
 pub struct DockCtx {
     pub config: DockConfig,
@@ -104,6 +131,10 @@ pub struct DockCtx {
     output_logical_width: f64,
     last_scroll: Option<Instant>,
     last_click: Option<(u64, Instant)>,
+    start_widgets: Vec<BoxedWidgetCtxRc>,
+    end_widgets: Vec<BoxedWidgetCtxRc>,
+    widget_router: BoxedWidgetRouter,
+    last_widget_sizes: WidgetSizeCache,
 }
 
 /// Maximum delay between two clicks on the same window to count as a double click.
@@ -136,6 +167,19 @@ fn scroll_cooldown_elapsed(
     true
 }
 
+fn match_dock_widget(
+    layout: &DockLayout,
+    start: &[BoxedWidgetCtxRc],
+    end: &[BoxedWidgetCtxRc],
+    pos: (f64, f64),
+) -> Option<(BoxedWidgetCtxRc, (f64, f64))> {
+    let (section, index, local_pos) = layout.find_widget_slot(pos.0, pos.1)?;
+    let widget = match section {
+        WidgetSectionKind::Start => start.get(index)?,
+        WidgetSectionKind::End => end.get(index)?,
+    };
+    Some((widget.clone(), local_pos))
+}
 impl DockCtx {
     /// RECONCILIATION: Transforms the backend cache (`DockHandler.icon_cache`)
     /// into Cairo `ImageSurface`s and populates the frontend cache (`icon_surface_cache`).
@@ -196,7 +240,18 @@ impl DockCtx {
         resized
     }
 
-    fn update_layout(&mut self, fonts: &mut FontSystem) {
+    fn update_layout(
+        &mut self,
+        fonts: &mut FontSystem,
+        start_sizes: &[(f64, f64)],
+        end_sizes: &[(f64, f64)],
+    ) {
+        let widget_sizes_changed = self.last_widget_sizes.differs(start_sizes, end_sizes);
+        let widget_sizes = DockWidgetSizes {
+            start: start_sizes,
+            end: end_sizes,
+        };
+
         let state = self.dock_data.clone();
         let mut state = state.borrow_mut();
         if self
@@ -218,7 +273,8 @@ impl DockCtx {
                 state.layout_dirty = true;
             }
         }
-        if std::mem::take(&mut state.layout_dirty) {
+        let dock_layout_dirty = std::mem::take(&mut state.layout_dirty);
+        if dock_layout_dirty || widget_sizes_changed {
             let data = &state.data;
             self.focus_requests.reconcile(&data.windows);
             let target = DockLayout::calculate_cached(
@@ -228,21 +284,26 @@ impl DockCtx {
                 fonts,
                 self.is_vertical,
                 self.drag.layout_info(),
+                widget_sizes,
                 &mut self.widths,
             );
+            if widget_sizes_changed {
+                self.last_widget_sizes.update(start_sizes, end_sizes);
+            }
             let previous = self
                 .transition
                 .as_ref()
                 .map_or(&self.last_layout, |transition| &transition.target);
-            if target.same_geometry(previous) {
-                // Title or icon changes can arrive while geometry is still moving.
+            if !dock_layout_dirty || target.same_geometry(previous) {
+                // Sub-widget animations (Ring text, Tray presence/menu) drive their own
+                // per-frame sizes; apply them directly without restarting dock layout_transition.
                 if let Some(transition) = &mut self.transition {
                     self.last_layout = target.clone();
                     transition.target = target;
                 } else {
                     self.last_layout = target;
                 }
-            } else if self.last_layout.workspaces.is_empty() {
+            } else if self.last_layout.is_empty() {
                 self.transition = None;
                 self.last_layout = target;
             } else {
@@ -263,12 +324,32 @@ impl DockCtx {
     }
 
     fn render(&mut self, fonts: &mut FontSystem) -> ImageSurface {
-        self.update_layout(fonts);
+        let start_surfaces: Vec<ImageSurface> = self
+            .start_widgets
+            .iter()
+            .map(|w| w.borrow_mut().draw())
+            .collect();
+        let end_surfaces: Vec<ImageSurface> = self
+            .end_widgets
+            .iter()
+            .map(|w| w.borrow_mut().draw())
+            .collect();
+        let start_sizes: Vec<(f64, f64)> = start_surfaces
+            .iter()
+            .map(|s| (s.width() as f64, s.height() as f64))
+            .collect();
+        let end_sizes: Vec<(f64, f64)> = end_surfaces
+            .iter()
+            .map(|s| (s.width() as f64, s.height() as f64))
+            .collect();
+
+        self.update_layout(fonts, &start_sizes, &end_sizes);
         self.drag
             .sync_layout_size((self.last_layout.rect.width(), self.last_layout.rect.height()));
         let hover_pos = (!self.drag.is_active())
             .then_some(self.pointer_position)
-            .flatten();
+            .flatten()
+            .filter(|pos| self.last_layout.find_widget_slot(pos.0, pos.1).is_none());
         self.last_layout.update_hover(hover_pos);
         let progress = self.hover_transition.borrow().progress_abs();
         if self
@@ -290,9 +371,14 @@ impl DockCtx {
         let width = self.last_layout.rect.width().ceil().max(1.0) as i32;
         let height = self.last_layout.rect.height().ceil().max(1.0) as i32;
         let surface = self.frames.next(width, height);
+        let widget_surfaces = draw::DockWidgetSurfaces {
+            start: &start_surfaces,
+            end: &end_surfaces,
+        };
         draw::paint(
             &surface,
             &self.last_layout,
+            &widget_surfaces,
             self.drag.active(),
             &self.config,
             &self.icon_surface_cache,
@@ -312,17 +398,48 @@ impl WidgetContext for DockCtx {
     }
 
     fn on_mouse_event(&mut self, _data: &MouseStateData, event: MouseEvent) -> bool {
+        let has_widgets = !self.start_widgets.is_empty() || !self.end_widgets.is_empty();
         match event {
             MouseEvent::Enter(position) => {
                 self.pointer_position = Some(position);
                 if self.drag.is_active() {
                     false
+                } else if has_widgets {
+                    let route = self
+                        .widget_router
+                        .on_mouse_event(MouseEvent::Enter(position), |pos| {
+                            match_dock_widget(
+                                &self.last_layout,
+                                &self.start_widgets,
+                                &self.end_widgets,
+                                pos,
+                            )
+                        });
+                    let hover_changed = if route.hit {
+                        self.last_layout.update_hover(None)
+                    } else {
+                        self.last_layout.update_hover(self.pointer_position)
+                    };
+                    route.redraw || hover_changed
                 } else {
                     self.last_layout.update_hover(self.pointer_position)
                 }
             }
             MouseEvent::Motion(position) => {
                 self.pointer_position = Some(position);
+                if has_widgets && self.widget_router.is_press_locked() {
+                    return self
+                        .widget_router
+                        .on_mouse_event(MouseEvent::Motion(position), |pos| {
+                            match_dock_widget(
+                                &self.last_layout,
+                                &self.start_widgets,
+                                &self.end_widgets,
+                                pos,
+                            )
+                        })
+                        .redraw;
+                }
                 let outcome =
                     self.drag
                         .motion(position, &self.last_layout, self.transition.is_some());
@@ -330,7 +447,25 @@ impl WidgetContext for DockCtx {
                     self.dock_data.borrow_mut().layout_dirty = true;
                 }
                 if self.drag.is_active() {
-                    outcome.redraw
+                    let widget_redraw = has_widgets && self.widget_router.cancel();
+                    outcome.redraw || widget_redraw
+                } else if has_widgets {
+                    let route = self
+                        .widget_router
+                        .on_mouse_event(MouseEvent::Motion(position), |pos| {
+                            match_dock_widget(
+                                &self.last_layout,
+                                &self.start_widgets,
+                                &self.end_widgets,
+                                pos,
+                            )
+                        });
+                    let hover_changed = if route.hit {
+                        self.last_layout.update_hover(None)
+                    } else {
+                        self.last_layout.update_hover(self.pointer_position)
+                    };
+                    route.redraw || hover_changed || outcome.redraw
                 } else {
                     self.last_layout.update_hover(self.pointer_position) || outcome.redraw
                 }
@@ -338,15 +473,37 @@ impl WidgetContext for DockCtx {
             MouseEvent::Leave => {
                 self.pointer_position = None;
                 self.last_click = None;
+                let widget_redraw = has_widgets
+                    && self
+                        .widget_router
+                        .on_mouse_event(MouseEvent::Leave, |_| None)
+                        .redraw;
                 let was_dragging = self.drag.cancel();
                 if was_dragging {
                     self.dock_data.borrow_mut().layout_dirty = true;
                 }
-                self.last_layout.update_hover(None) || was_dragging
+                self.last_layout.update_hover(None) || was_dragging || widget_redraw
             }
 
             MouseEvent::Press((x, y), button) => {
                 self.pointer_position = Some((x, y));
+                if has_widgets && !self.drag.is_active() {
+                    let route = self.widget_router.on_mouse_event(
+                        MouseEvent::Press((x, y), button),
+                        |pos| {
+                            match_dock_widget(
+                                &self.last_layout,
+                                &self.start_widgets,
+                                &self.end_widgets,
+                                pos,
+                            )
+                        },
+                    );
+                    if route.hit {
+                        let hover_changed = self.last_layout.update_hover(None);
+                        return route.redraw || hover_changed;
+                    }
+                }
                 let hover_changed = if self.drag.is_active() {
                     false
                 } else {
@@ -377,6 +534,31 @@ impl WidgetContext for DockCtx {
             }
             MouseEvent::Release((x, y), button) => {
                 self.pointer_position = Some((x, y));
+                if has_widgets
+                    && (self.widget_router.is_press_locked()
+                        || (!self.drag.is_active() && !self.drag.is_pending()))
+                {
+                    let was_locked = self.widget_router.is_press_locked();
+                    let route = self.widget_router.on_mouse_event(
+                        MouseEvent::Release((x, y), button),
+                        |pos| {
+                            match_dock_widget(
+                                &self.last_layout,
+                                &self.start_widgets,
+                                &self.end_widgets,
+                                pos,
+                            )
+                        },
+                    );
+                    if was_locked || route.hit {
+                        let hover_changed = if route.hit {
+                            self.last_layout.update_hover(None)
+                        } else {
+                            self.last_layout.update_hover(self.pointer_position)
+                        };
+                        return route.redraw || hover_changed;
+                    }
+                }
                 if button == 272 {
                     match self.drag.release((x, y), &self.last_layout) {
                         drag::ReleaseOutcome::Click(id) => {
@@ -417,6 +599,14 @@ impl WidgetContext for DockCtx {
             MouseEvent::Scroll(h, v) => {
                 if self.drag.is_active() {
                     return false;
+                }
+                if has_widgets
+                    && self
+                        .widget_router
+                        .on_mouse_event(MouseEvent::Scroll(h, v), |_| None)
+                        .redraw
+                {
+                    return true;
                 }
                 let mut delta = v.discrete;
                 if delta == 0 {
@@ -493,7 +683,7 @@ impl WidgetContext for DockCtx {
 pub fn init_widget(
     builder: &mut WidgetBuilder,
     _size: (i32, i32),
-    config: DockConfig,
+    mut config: DockConfig,
     output: &OutputInfo,
 ) -> impl WidgetContext {
     builder.window_pop_state.hide_delay = Duration::from_millis(config.pop_duration);
@@ -559,6 +749,16 @@ pub fn init_widget(
     );
     let handler = backend::dock::niri::register_dock_callback(cb);
 
+    let start_widgets: Vec<BoxedWidgetCtxRc> = std::mem::take(&mut config.widgets_start.items)
+        .into_iter()
+        .map(|item| init_boxed_widget(builder, item))
+        .collect();
+    let end_widgets: Vec<BoxedWidgetCtxRc> = std::mem::take(&mut config.widgets_end.items)
+        .into_iter()
+        .map(|item| init_boxed_widget(builder, item))
+        .collect();
+    let last_widget_sizes = WidgetSizeCache::new(start_widgets.len(), end_widgets.len());
+
     let layout_transition = builder.new_animation(
         config.focus_transition_duration,
         config.focus_animation_curve,
@@ -589,6 +789,10 @@ pub fn init_widget(
         output_logical_width,
         last_scroll: None,
         last_click: None,
+        start_widgets,
+        end_widgets,
+        widget_router: BoxedWidgetRouter::new(),
+        last_widget_sizes,
     }
 }
 
@@ -644,6 +848,7 @@ mod tests {
             &mut fonts,
             false,
             None,
+            DockWidgetSizes::default(),
             &mut widths,
         );
         data.windows[0].title = Some("another long title".into());

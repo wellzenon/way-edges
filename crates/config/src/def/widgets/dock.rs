@@ -11,7 +11,7 @@ use crate::def::shared::{
 };
 use crate::def::util::parse_optional_color;
 
-use super::wrapbox::Align;
+use super::boxed::{Align, BoxedWidget};
 
 /// Resolved insets in logical pixels.
 ///
@@ -447,6 +447,60 @@ impl Default for Workspaces {
     }
 }
 
+#[derive(Debug, Clone, Decode, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[schemars(deny_unknown_fields)]
+pub struct DockWidgetSection {
+    #[knus(child, default = dt_widget_section_gap(), unwrap(argument))]
+    #[serde(default = "dt_widget_section_gap")]
+    pub gap: f64,
+
+    #[knus(child, default = dt_widget_section_margins())]
+    #[serde(default = "dt_widget_section_margins")]
+    pub margins: NumMargins,
+
+    #[knus(child, default = dt_widget_section_align(), unwrap(argument))]
+    #[serde(default = "dt_widget_section_align")]
+    pub align: Align,
+
+    #[knus(child, default = dt_widget_section_separator_width(), unwrap(argument))]
+    #[serde(default = "dt_widget_section_separator_width")]
+    pub separator_width: f64,
+
+    #[knus(child, default = dt_widget_section_separator_margin(), unwrap(argument))]
+    #[serde(default = "dt_widget_section_separator_margin")]
+    pub separator_margin: f64,
+
+    #[knus(child, default = dt_widget_section_separator_radius(), unwrap(argument))]
+    #[serde(default = "dt_widget_section_separator_radius")]
+    pub separator_radius: f64,
+
+    #[knus(child, default = dt_widget_section_separator_color(), unwrap(argument, decode_with = parse_color))]
+    #[serde(default = "dt_widget_section_separator_color")]
+    #[serde(deserialize_with = "color_translate")]
+    #[schemars(schema_with = "schema_color")]
+    pub separator_color: Color,
+
+    #[knus(children(name = "item"), default)]
+    #[serde(default)]
+    pub items: Vec<BoxedWidget>,
+}
+
+impl Default for DockWidgetSection {
+    fn default() -> Self {
+        Self {
+            gap: dt_widget_section_gap(),
+            margins: dt_widget_section_margins(),
+            align: dt_widget_section_align(),
+            separator_width: dt_widget_section_separator_width(),
+            separator_margin: dt_widget_section_separator_margin(),
+            separator_radius: dt_widget_section_separator_radius(),
+            separator_color: dt_widget_section_separator_color(),
+            items: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Decode, Clone, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 #[schemars(deny_unknown_fields)]
@@ -563,6 +617,14 @@ pub struct DockConfig {
     #[knus(child, default = dt_scroll_cooldown_ms(), unwrap(argument))]
     #[serde(default = "dt_scroll_cooldown_ms")]
     pub scroll_cooldown_ms: u64,
+
+    #[knus(child, default)]
+    #[serde(default)]
+    pub widgets_start: DockWidgetSection,
+
+    #[knus(child, default)]
+    #[serde(default)]
+    pub widgets_end: DockWidgetSection,
 }
 
 impl DockConfig {
@@ -752,6 +814,8 @@ impl Default for DockConfig {
             scroll_action: dt_scroll_action(),
             scroll_resize_step: dt_scroll_resize_step(),
             scroll_cooldown_ms: dt_scroll_cooldown_ms(),
+            widgets_start: DockWidgetSection::default(),
+            widgets_end: DockWidgetSection::default(),
         }
     }
 }
@@ -828,6 +892,27 @@ def_fallback!(dt_wi_hover_bg_color, Color, Color::rgba(255, 255, 255, 18));
 def_fallback!(dt_scroll_action, ScrollAction, ScrollAction::Windows);
 def_fallback!(dt_scroll_resize_step, f64, 0.05);
 def_fallback!(dt_scroll_cooldown_ms, u64, 120);
+
+def_fallback!(dt_widget_section_gap, f64, 8.0);
+def_fallback!(
+    dt_widget_section_margins,
+    NumMargins,
+    NumMargins {
+        left: 4,
+        right: 4,
+        top: 4,
+        bottom: 4
+    }
+);
+def_fallback!(dt_widget_section_align, Align, Align::CenterCenter);
+def_fallback!(dt_widget_section_separator_width, f64, 0.0);
+def_fallback!(dt_widget_section_separator_margin, f64, 6.0);
+def_fallback!(dt_widget_section_separator_radius, f64, 0.0);
+def_fallback!(
+    dt_widget_section_separator_color,
+    Color,
+    Color::rgba(255, 255, 255, 50)
+);
 
 #[cfg(test)]
 mod tests {
@@ -1458,6 +1543,102 @@ mod integration_tests {
         ] {
             let root = parse_kdl(source).unwrap();
             assert!(matches!(root.widgets.as_slice(), [WidgetConf::Dock(_)]));
+        }
+    }
+
+    #[test]
+    fn widgets_start_and_end_decode_from_kdl_and_json() {
+        let kdl = parse_kdl(
+            r##"dock {
+            edge "bottom"
+            widgets-start {
+                gap 12
+                align "bottom-center"
+                separator-width 2
+                separator-margin 8
+                separator-radius 1
+                separator-color "#11223344"
+                margins {
+                    left 6
+                    right 7
+                    top 2
+                    bottom 3
+                }
+                item "text" {
+                    preset "time" {
+                        format "%H:%M"
+                    }
+                }
+            }
+            widgets-end {
+                gap 6
+                item "ring" {
+                    preset "cpu" {}
+                }
+                item "tray" {
+                    icon-size 22
+                }
+            }
+        }"##,
+        )
+        .unwrap();
+
+        let json = parse_jsonc(
+            r##"{"widgets":[{
+                "type": "dock",
+                "edge": "bottom",
+                "widgets-start": {
+                    "gap": 12,
+                    "align": "bottom-center",
+                    "separator-width": 2,
+                    "separator-margin": 8,
+                    "separator-radius": 1,
+                    "separator-color": "#11223344",
+                    "margins": { "left": 6, "right": 7, "top": 2, "bottom": 3 },
+                    "items": [
+                        { "type": "text", "preset": { "type": "time", "format": "%H:%M" } }
+                    ]
+                },
+                "widgets-end": {
+                    "gap": 6,
+                    "items": [
+                        { "type": "ring", "preset": { "type": "cpu" } },
+                        { "type": "tray", "icon-size": 22 }
+                    ]
+                }
+            }]}"##,
+        )
+        .unwrap();
+
+        for root in [kdl, json] {
+            let WidgetConf::Dock(dock) = &root.widgets[0] else {
+                panic!("Expected dock")
+            };
+            let start = &dock.widget.widgets_start;
+            assert_eq!(start.gap, 12.0);
+            assert_eq!(start.align, Align::BottomCenter);
+            assert_eq!(start.separator_width, 2.0);
+            assert_eq!(start.separator_margin, 8.0);
+            assert_eq!(start.separator_radius, 1.0);
+            assert_eq!(start.separator_color, parse_color("#11223344").unwrap());
+            assert_eq!(
+                start.margins,
+                NumMargins {
+                    left: 6,
+                    right: 7,
+                    top: 2,
+                    bottom: 3,
+                }
+            );
+            assert_eq!(start.items.len(), 1);
+            assert!(matches!(start.items[0], BoxedWidget::Text(_)));
+
+            let end = &dock.widget.widgets_end;
+            assert_eq!(end.gap, 6.0);
+            assert_eq!(end.align, Align::CenterCenter);
+            assert_eq!(end.items.len(), 2);
+            assert!(matches!(end.items[0], BoxedWidget::Ring(_)));
+            assert!(matches!(end.items[1], BoxedWidget::Tray(_)));
         }
     }
 }

@@ -31,6 +31,212 @@
         "bottom-right"
       ]
     },
+    "BoxedWidget": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "event-map": {
+              "$ref": "#/$defs/KeyEventMap"
+            },
+            "fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "font-size": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "default": null
+            },
+            "prefix": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": "{float:2,100}"
+            },
+            "prefix-hide": {
+              "type": "boolean",
+              "default": false
+            },
+            "preset": {
+              "$ref": "#/$defs/RingPreset"
+            },
+            "radius": {
+              "type": "integer",
+              "format": "int32",
+              "default": 13
+            },
+            "ring-width": {
+              "type": "integer",
+              "format": "int32",
+              "default": 5
+            },
+            "suffix": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": "{float:2,100}"
+            },
+            "suffix-hide": {
+              "type": "boolean",
+              "default": false
+            },
+            "text-transition-ms": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 300,
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "ring"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "preset"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event-map": {
+              "$ref": "#/$defs/KeyEventMap"
+            },
+            "fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "font-size": {
+              "type": "integer",
+              "format": "int32",
+              "default": 24
+            },
+            "preset": {
+              "$ref": "#/$defs/TextPreset"
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "preset"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "grid-align": {
+              "$ref": "#/$defs/Align"
+            },
+            "header-draw-config": {
+              "$ref": "#/$defs/HeaderDrawConfig"
+            },
+            "header-menu-align": {
+              "$ref": "#/$defs/HeaderMenuAlign"
+            },
+            "header-menu-stack": {
+              "$ref": "#/$defs/HeaderMenuStack"
+            },
+            "hover-animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "hover-transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 150,
+              "minimum": 0
+            },
+            "icon-size": {
+              "type": "integer",
+              "format": "int32",
+              "default": 20
+            },
+            "icon-theme": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "menu-draw-config": {
+              "$ref": "#/$defs/MenuDrawConfig"
+            },
+            "transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 250,
+              "minimum": 0
+            },
+            "tray-gap": {
+              "type": "integer",
+              "format": "int32",
+              "default": 2
+            },
+            "type": {
+              "type": "string",
+              "const": "tray"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
     "BoxedWidgetConfig": {
       "type": "object",
       "properties": {
@@ -570,6 +776,12 @@
           "default": 300,
           "minimum": 0
         },
+        "widgets-end": {
+          "$ref": "#/$defs/DockWidgetSection"
+        },
+        "widgets-start": {
+          "$ref": "#/$defs/DockWidgetSection"
+        },
         "windows": {
           "$ref": "#/$defs/Windows"
         },
@@ -580,6 +792,48 @@
       "required": [
         "edge"
       ]
+    },
+    "DockWidgetSection": {
+      "type": "object",
+      "properties": {
+        "align": {
+          "$ref": "#/$defs/Align"
+        },
+        "gap": {
+          "type": "number",
+          "format": "double",
+          "default": 8.0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BoxedWidget"
+          }
+        },
+        "margins": {
+          "$ref": "#/$defs/NumMargins"
+        },
+        "separator-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "separator-margin": {
+          "type": "number",
+          "format": "double",
+          "default": 6.0
+        },
+        "separator-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "separator-width": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        }
+      },
+      "additionalProperties": false
     },
     "HeaderDrawConfig": {
       "type": "object",

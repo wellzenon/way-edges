@@ -3,6 +3,7 @@
 // use workspace::WorkspaceConfig;
 // use wrapbox::BoxConfig;
 
+pub mod boxed;
 pub mod button;
 pub mod dock;
 pub mod slide;
