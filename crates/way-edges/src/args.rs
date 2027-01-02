@@ -66,6 +66,18 @@ pub enum Command {
     #[command(name = "reload")]
     Reload,
 
+    /// save the current layout session snapshot now
+    #[command(name = "session-save")]
+    SessionSave,
+
+    /// delete the saved layout session snapshot
+    #[command(name = "session-clear")]
+    SessionClear,
+
+    /// restore the saved layout session snapshot now
+    #[command(name = "session-restore")]
+    SessionRestore,
+
     /// close daemon
     #[command(name = "quit", alias = "q")]
     Exit,
@@ -78,6 +90,9 @@ impl Command {
                 (ipc::IPC_COMMAND_TOGGLE_PIN, vec![namespace.to_string()])
             }
             Self::Reload => (ipc::IPC_COMMAND_RELOAD, vec![]),
+            Self::SessionSave => (ipc::IPC_COMMAND_SESSION_SAVE, vec![]),
+            Self::SessionClear => (ipc::IPC_COMMAND_SESSION_CLEAR, vec![]),
+            Self::SessionRestore => (ipc::IPC_COMMAND_SESSION_RESTORE, vec![]),
             _ => {
                 return;
             }

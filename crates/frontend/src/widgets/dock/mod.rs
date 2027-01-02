@@ -11,14 +11,14 @@ use crate::widgets::boxed::{init_boxed_widget, BoxedWidgetCtxRc, BoxedWidgetRout
 use backend::dock::icons::{IconKey, IconStatus};
 use backend::dock::{DockCB, DockData, DockHandler};
 use cairo::{Format, ImageSurface};
-use config::def::widgets::dock::{DockConfig, ShowTitles};
+use config::def::widgets::dock::{DockConfig, ScrollAction, ShowTitles};
 use cosmic_text::{FontSystem, SwashCache};
 use smithay_client_toolkit::output::OutputInfo;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::WidgetContext;
 use layout::{DockLayout, DockWidgetSizes, Transition, WidgetSectionKind, WidthCache};
@@ -128,10 +128,43 @@ pub struct DockCtx {
     pub is_vertical: bool,
     focus_requests: focus::FocusRequests,
     pointer_position: Option<(f64, f64)>,
+    output_logical_width: f64,
+    last_scroll: Option<Instant>,
+    last_click: Option<(u64, Instant)>,
     start_widgets: Vec<BoxedWidgetCtxRc>,
     end_widgets: Vec<BoxedWidgetCtxRc>,
     widget_router: BoxedWidgetRouter,
     last_widget_sizes: WidgetSizeCache,
+}
+
+/// Maximum delay between two clicks on the same window to count as a double click.
+const DOUBLE_CLICK_MS: u128 = 400;
+
+fn register_double_click(last_click: &mut Option<(u64, Instant)>, id: u64, now: Instant) -> bool {
+    let is_double_click = last_click.is_some_and(|(last_id, at)| {
+        last_id == id && now.duration_since(at).as_millis() < DOUBLE_CLICK_MS
+    });
+    if is_double_click {
+        *last_click = None;
+    } else {
+        *last_click = Some((id, now));
+    }
+    is_double_click
+}
+
+/// Returns `true` when enough time elapsed since the last scroll-triggered action.
+fn scroll_cooldown_elapsed(
+    last_scroll: &mut Option<Instant>,
+    cooldown_ms: u64,
+    now: Instant,
+) -> bool {
+    if let Some(last) = *last_scroll {
+        if now.duration_since(last).as_millis() < u128::from(cooldown_ms) {
+            return false;
+        }
+    }
+    *last_scroll = Some(now);
+    true
 }
 
 fn match_dock_widget(
@@ -439,6 +472,7 @@ impl WidgetContext for DockCtx {
             }
             MouseEvent::Leave => {
                 self.pointer_position = None;
+                self.last_click = None;
                 let widget_redraw = has_widgets
                     && self
                         .widget_router
@@ -491,6 +525,7 @@ impl WidgetContext for DockCtx {
                         );
                         return hover_changed;
                     } else if is_middle && !self.drag.is_active() {
+                        self.last_click = None;
                         self.handler.close_window(item.id);
                         return true;
                     }
@@ -527,8 +562,12 @@ impl WidgetContext for DockCtx {
                 if button == 272 {
                     match self.drag.release((x, y), &self.last_layout) {
                         drag::ReleaseOutcome::Click(id) => {
-                            self.focus_requests.request(id);
-                            self.handler.focus_window(id);
+                            if register_double_click(&mut self.last_click, id, Instant::now()) {
+                                self.handler.center_window(id);
+                            } else {
+                                self.focus_requests.request(id);
+                                self.handler.focus_window(id);
+                            }
                             return true;
                         }
                         drag::ReleaseOutcome::Drop {
@@ -536,6 +575,7 @@ impl WidgetContext for DockCtx {
                             target_workspace,
                             target_index,
                         } => {
+                            self.last_click = None;
                             self.handler.move_window_to_workspace(
                                 window_id,
                                 target_workspace,
@@ -545,10 +585,13 @@ impl WidgetContext for DockCtx {
                             return true;
                         }
                         drag::ReleaseOutcome::Cancel => {
+                            self.last_click = None;
                             self.dock_data.borrow_mut().layout_dirty = true;
                             return true;
                         }
-                        drag::ReleaseOutcome::None => {}
+                        drag::ReleaseOutcome::None => {
+                            self.last_click = None;
+                        }
                     }
                 }
                 false
@@ -580,19 +623,56 @@ impl WidgetContext for DockCtx {
                     }
                 }
 
-                let dock_data = self.dock_data.borrow();
-                let windows = &dock_data.data.windows;
+                match self.config.scroll_action {
+                    ScrollAction::Windows => {
+                        let dock_data = self.dock_data.borrow();
+                        let windows = &dock_data.data.windows;
 
-                if windows.is_empty() {
-                    return false;
+                        if windows.is_empty() {
+                            return false;
+                        }
+
+                        let Some(window_id) = self.focus_requests.next(windows, delta) else {
+                            return false;
+                        };
+                        drop(dock_data);
+                        self.handler.focus_window(window_id);
+                        true
+                    }
+                    ScrollAction::Workspace => {
+                        if !scroll_cooldown_elapsed(
+                            &mut self.last_scroll,
+                            self.config.scroll_cooldown_ms,
+                            Instant::now(),
+                        ) {
+                            return true;
+                        }
+                        self.handler.focus_workspace_by_offset(delta.signum());
+                        true
+                    }
+                    ScrollAction::Resize => {
+                        let Some((x, y)) = self.pointer_position else {
+                            return false;
+                        };
+                        let Some(window_id) =
+                            self.last_layout.find_clicked_item(x, y).map(|item| item.id)
+                        else {
+                            return false;
+                        };
+                        if !scroll_cooldown_elapsed(
+                            &mut self.last_scroll,
+                            self.config.scroll_cooldown_ms,
+                            Instant::now(),
+                        ) {
+                            return true;
+                        }
+                        let step =
+                            self.config.scroll_resize_step_clamped() * f64::from(delta.signum());
+                        self.handler
+                            .resize_window(window_id, step, self.output_logical_width);
+                        true
+                    }
                 }
-
-                let Some(window_id) = self.focus_requests.next(windows, delta) else {
-                    return false;
-                };
-                drop(dock_data);
-                self.handler.focus_window(window_id);
-                true
             }
         }
     }
@@ -608,6 +688,11 @@ pub fn init_widget(
 ) -> impl WidgetContext {
     builder.window_pop_state.hide_delay = Duration::from_millis(config.pop_duration);
     let output_name = output.name.clone().unwrap_or_default();
+    let output_logical_width = output
+        .logical_size
+        .map(|(width, _)| width as f64)
+        .filter(|width| width.is_finite() && *width > 0.0)
+        .unwrap_or(1920.0);
 
     let edge = builder.common_config.edge;
     let anchor = edge | builder.common_config.position.unwrap_or(edge);
@@ -701,6 +786,9 @@ pub fn init_widget(
         is_vertical,
         focus_requests: focus::FocusRequests::default(),
         pointer_position: None,
+        output_logical_width,
+        last_scroll: None,
+        last_click: None,
         start_widgets,
         end_widgets,
         widget_router: BoxedWidgetRouter::new(),
@@ -778,5 +866,57 @@ mod tests {
         state.receive(Arc::new(data));
         state.receive(state.data.clone());
         assert!(state.layout_dirty && !state.titles_dirty);
+    }
+
+    #[test]
+    fn double_click_requires_same_window_within_window_ms() {
+        let start = Instant::now();
+        let mut last_click = None;
+        assert!(!register_double_click(&mut last_click, 1, start));
+        assert!(register_double_click(
+            &mut last_click,
+            1,
+            start + Duration::from_millis(200)
+        ));
+        // Double-click consumes the stored click so a third click starts fresh.
+        assert!(!register_double_click(
+            &mut last_click,
+            1,
+            start + Duration::from_millis(250)
+        ));
+        // Clicking a different window replaces the anchor.
+        assert!(!register_double_click(
+            &mut last_click,
+            2,
+            start + Duration::from_millis(300)
+        ));
+        // Exceeding the timeout does not trigger double-click.
+        assert!(!register_double_click(
+            &mut last_click,
+            2,
+            start + Duration::from_millis(800)
+        ));
+    }
+
+    #[test]
+    fn scroll_cooldown_gates_events_until_elapsed() {
+        let start = Instant::now();
+        let mut last_scroll = None;
+        assert!(scroll_cooldown_elapsed(&mut last_scroll, 120, start));
+        assert!(!scroll_cooldown_elapsed(
+            &mut last_scroll,
+            120,
+            start + Duration::from_millis(119)
+        ));
+        assert!(scroll_cooldown_elapsed(
+            &mut last_scroll,
+            120,
+            start + Duration::from_millis(120)
+        ));
+        assert!(scroll_cooldown_elapsed(
+            &mut last_scroll,
+            0,
+            start + Duration::from_millis(120)
+        ));
     }
 }

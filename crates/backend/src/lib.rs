@@ -5,6 +5,7 @@ pub mod ipc;
 pub mod niri;
 pub mod pulseaudio;
 pub mod runtime;
+pub mod session;
 pub mod system;
 pub mod tray;
 pub mod workspace;
