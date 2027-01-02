@@ -96,13 +96,21 @@ async fn run(mut receiver: UnboundedReceiver<SessionMsg>, mut config: SessionCon
     }
 
     let mut dirty_at: Option<Instant> = None;
-    let mut restore = initial_restore(&config);
+    let mut restore = initial_restore(&config).await;
+    let mut next_restore_tick = restore.as_ref().map(|_| Instant::now() + RESTORE_TICK);
+
+    let sleep = tokio::time::sleep(Duration::from_secs(3600));
+    tokio::pin!(sleep);
+    let mut scheduled_deadline: Option<Instant> = None;
 
     loop {
-        let deadline = next_deadline(dirty_at, restore.as_ref());
-        let sleep = tokio::time::sleep_until(tokio::time::Instant::from_std(
-            deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600)),
-        ));
+        let deadline = next_deadline(dirty_at, next_restore_tick);
+        if deadline != scheduled_deadline {
+            if let Some(target) = deadline {
+                sleep.as_mut().reset(tokio::time::Instant::from_std(target));
+            }
+            scheduled_deadline = deadline;
+        }
 
         tokio::select! {
             message = receiver.recv() => {
@@ -127,14 +135,22 @@ async fn run(mut receiver: UnboundedReceiver<SessionMsg>, mut config: SessionCon
                     }
                     SessionMsg::Clear => {
                         let path = state::session_path(&config);
-                        match std::fs::remove_file(&path) {
-                            Ok(()) => log::info!("Removed session snapshot {path:?}"),
-                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                            Err(error) => log::warn!("Failed to remove session {path:?}: {error}"),
+                        let remove_result = tokio::task::spawn_blocking(move || {
+                            let res = std::fs::remove_file(&path);
+                            (path, res)
+                        })
+                        .await;
+                        if let Ok((path, res)) = remove_result {
+                            match res {
+                                Ok(()) => log::info!("Removed session snapshot {path:?}"),
+                                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                                Err(error) => log::warn!("Failed to remove session {path:?}: {error}"),
+                            }
                         }
                         if let Some(mut state) = restore.take() {
                             state.finish();
                         }
+                        next_restore_tick = None;
                         dirty_at = None;
                     }
                     SessionMsg::RestoreNow => {
@@ -144,7 +160,8 @@ async fn run(mut receiver: UnboundedReceiver<SessionMsg>, mut config: SessionCon
                             log::warn!("session-restore ignored: a restore is already running");
                         } else {
                             dirty_at = None;
-                            restore = begin_restore(&config);
+                            restore = begin_restore(&config).await;
+                            next_restore_tick = restore.as_ref().map(|_| Instant::now() + RESTORE_TICK);
                         }
                     }
                     SessionMsg::Reconfigure(new_config) => {
@@ -158,6 +175,7 @@ async fn run(mut receiver: UnboundedReceiver<SessionMsg>, mut config: SessionCon
                             if let Some(mut state) = restore.take() {
                                 state.finish();
                             }
+                            next_restore_tick = None;
                             dirty_at = None;
                         } else if !config.auto_save {
                             dirty_at = None;
@@ -165,7 +183,8 @@ async fn run(mut receiver: UnboundedReceiver<SessionMsg>, mut config: SessionCon
                     }
                 }
             }
-            _ = sleep, if deadline.is_some() => {
+            () = &mut sleep, if deadline.is_some() => {
+                scheduled_deadline = None;
                 let now = Instant::now();
                 if dirty_at.is_some_and(|at| now >= at) {
                     dirty_at = None;
@@ -174,26 +193,50 @@ async fn run(mut receiver: UnboundedReceiver<SessionMsg>, mut config: SessionCon
                     }
                 }
 
-                if let Some(state) = restore.as_mut() {
-                    if state.should_launch(now) && config.launch_missing {
-                        state.launch_pending();
-                    }
+                if next_restore_tick.is_some_and(|at| now >= at) {
+                    if let Some(state) = restore.as_mut() {
+                        if state.should_launch(now) && config.launch_missing {
+                            let app_ids = state.take_launch_app_ids();
+                            if !app_ids.is_empty() {
+                                get_backend_runtime_handle().spawn(async move {
+                                    let actions = tokio::task::spawn_blocking(move || {
+                                        app_ids
+                                            .iter()
+                                            .filter_map(|app_id| launcher::launch_action(app_id))
+                                            .collect::<Vec<_>>()
+                                    })
+                                    .await
+                                    .unwrap_or_default();
+                                    get_manager().execute_actions(actions);
+                                });
+                            }
+                        }
 
-                    let done = {
-                        let cache = get_manager().cache.read().unwrap();
-                        state.tick(&cache)
-                    };
+                        let done = match get_manager().cache.read() {
+                            Ok(cache) => state.tick(&cache),
+                            Err(err) => {
+                                log::error!("Failed to read Niri cache during session restore: {err}");
+                                false
+                            }
+                        };
 
-                    if done {
-                        log::debug!("session restore finished");
-                        restore = None;
-                    } else if state.timed_out(now) {
-                        log::warn!(
-                            "Session restore timed out waiting for windows: {}",
-                            state.pending_app_ids().join(", ")
-                        );
-                        state.finish();
-                        restore = None;
+                        if done {
+                            log::debug!("session restore finished");
+                            restore = None;
+                            next_restore_tick = None;
+                        } else if state.timed_out(now) {
+                            log::warn!(
+                                "Session restore timed out waiting for windows: {}",
+                                state.pending_app_ids().join(", ")
+                            );
+                            state.finish();
+                            restore = None;
+                            next_restore_tick = None;
+                        } else {
+                            next_restore_tick = Some(Instant::now() + RESTORE_TICK);
+                        }
+                    } else {
+                        next_restore_tick = None;
                     }
                 }
             }
@@ -201,27 +244,34 @@ async fn run(mut receiver: UnboundedReceiver<SessionMsg>, mut config: SessionCon
     }
 }
 
-fn next_deadline(dirty_at: Option<Instant>, restore: Option<&RestoreState>) -> Option<Instant> {
-    let save = dirty_at;
-    let restore = restore.map(|_| Instant::now() + RESTORE_TICK);
-    match (save, restore) {
+fn next_deadline(dirty_at: Option<Instant>, next_restore_tick: Option<Instant>) -> Option<Instant> {
+    match (dirty_at, next_restore_tick) {
         (Some(save), Some(restore)) => Some(save.min(restore)),
         (save, None) => save,
         (None, restore) => restore,
     }
 }
 
-fn initial_restore(config: &SessionConfig) -> Option<RestoreState> {
+async fn initial_restore(config: &SessionConfig) -> Option<RestoreState> {
     if config.enabled && config.restore_on_startup {
-        begin_restore(config)
+        begin_restore(config).await
     } else {
         None
     }
 }
 
-fn begin_restore(config: &SessionConfig) -> Option<RestoreState> {
+async fn begin_restore(config: &SessionConfig) -> Option<RestoreState> {
     let path = state::session_path(config);
-    match state::load_from(&path) {
+    let loaded = tokio::task::spawn_blocking(move || {
+        let res = state::load_from(&path);
+        (path, res)
+    })
+    .await;
+    let Ok((path, result)) = loaded else {
+        log::warn!("Failed to join session load task");
+        return None;
+    };
+    match result {
         Ok(Some(snapshot)) => {
             log::info!("Restoring layout session from {path:?}");
             Some(RestoreState::new(
@@ -243,11 +293,34 @@ fn begin_restore(config: &SessionConfig) -> Option<RestoreState> {
 async fn save_snapshot(config: &SessionConfig) {
     let outputs = NiriManager::fetch_outputs().await.unwrap_or_default();
     let snapshot = {
-        let cache = get_manager().cache.read().unwrap();
+        let Ok(cache) = get_manager().cache.read() else {
+            log::error!("Failed to read Niri cache while saving layout session");
+            return;
+        };
         snapshot::build_snapshot(&cache, &outputs, config.include_floating)
     };
     let path = state::session_path(config);
-    if let Err(error) = state::save_to(&path, &snapshot) {
-        log::warn!("Failed to save layout session: {error}");
+    match tokio::task::spawn_blocking(move || state::save_to(&path, &snapshot)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => log::warn!("Failed to save layout session: {error}"),
+        Err(error) => log::warn!("Failed to join session save task: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_deadline;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn next_deadline_picks_earliest_without_pushing_back() {
+        let now = Instant::now();
+        let soon = now + Duration::from_millis(50);
+        let later = now + Duration::from_millis(200);
+        assert_eq!(next_deadline(None, None), None);
+        assert_eq!(next_deadline(Some(later), None), Some(later));
+        assert_eq!(next_deadline(None, Some(soon)), Some(soon));
+        assert_eq!(next_deadline(Some(later), Some(soon)), Some(soon));
+        assert_eq!(next_deadline(Some(soon), Some(later)), Some(soon));
     }
 }

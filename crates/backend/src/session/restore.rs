@@ -11,10 +11,16 @@ use super::state::{SessionSnapshot, WindowSnapshot, WorkspaceSnapshot};
 /// are not open yet. Desktop autostart and the compositor race during login.
 const LAUNCH_DELAY: Duration = Duration::from_millis(1500);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorkspaceTarget {
+    name: Option<String>,
+    index: u8,
+}
+
 /// In-progress restore of a session snapshot.
 pub struct RestoreState {
     snapshot: SessionSnapshot,
-    pending: Vec<(WorkspaceSnapshot, WindowSnapshot)>,
+    pending: Vec<(WorkspaceTarget, WindowSnapshot)>,
     matched: HashSet<u64>,
     focused_window: Option<u64>,
     temporary_names: Vec<String>,
@@ -37,18 +43,6 @@ impl RestoreState {
             started: Instant::now(),
             timeout,
         }
-    }
-
-    pub fn started(&self) -> Instant {
-        self.started
-    }
-
-    pub fn timeout(&self) -> Duration {
-        self.timeout
-    }
-
-    pub fn is_prepared(&self) -> bool {
-        self.prepared
     }
 
     pub fn should_launch(&self, now: Instant) -> bool {
@@ -93,17 +87,15 @@ impl RestoreState {
         self.pending.is_empty()
     }
 
-    /// Launches every application still pending, one spawn per pending window
-    /// (matching the cosmic extension). Commands go through Niri so they start
-    /// in the compositor's environment.
-    pub fn launch_pending(&mut self) {
-        let actions = self
-            .pending
-            .iter()
-            .filter_map(|(_, window)| super::launcher::launch_action(&window.app_id))
-            .collect();
-        get_manager().execute_actions(actions);
+    /// Marks the launch phase as triggered and returns the list of still-pending
+    /// `app_id`s so the caller can resolve desktop entries on a blocking thread
+    /// without stalling the backend async runtime.
+    pub fn take_launch_app_ids(&mut self) -> Vec<String> {
         self.launched = true;
+        self.pending
+            .iter()
+            .map(|(_, window)| window.app_id.clone())
+            .collect()
     }
 
     /// App ids that still have no window. Used for diagnostics on timeout.
@@ -161,10 +153,14 @@ impl RestoreState {
         }
 
         self.pending.clear();
-        for output in &self.snapshot.outputs {
-            for workspace in &output.workspaces {
-                for window in &workspace.windows {
-                    self.pending.push((workspace.clone(), window.clone()));
+        for output in &mut self.snapshot.outputs {
+            for workspace in &mut output.workspaces {
+                let target = WorkspaceTarget {
+                    name: workspace.name.clone(),
+                    index: workspace.index,
+                };
+                for window in workspace.windows.drain(..) {
+                    self.pending.push((target.clone(), window));
                 }
             }
         }
@@ -222,7 +218,7 @@ fn push_apply_actions(
     actions: &mut Vec<Action>,
     window_id: u64,
     window: &WindowSnapshot,
-    workspace: &WorkspaceSnapshot,
+    workspace: &WorkspaceTarget,
 ) {
     let reference = match &workspace.name {
         Some(name) => WorkspaceReferenceArg::Name(name.clone()),
@@ -278,8 +274,12 @@ pub fn plan_window_actions(
     window: &WindowSnapshot,
     workspace: &WorkspaceSnapshot,
 ) -> Vec<Action> {
+    let target = WorkspaceTarget {
+        name: workspace.name.clone(),
+        index: workspace.index,
+    };
     let mut actions = Vec::new();
-    push_apply_actions(&mut actions, window_id, window, workspace);
+    push_apply_actions(&mut actions, window_id, window, &target);
     actions
 }
 

@@ -1,7 +1,73 @@
+use std::ffi::OsString;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use config::def::session::SessionConfig;
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug)]
+pub enum SessionStateError {
+    Inspect {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    TooLarge {
+        path: PathBuf,
+        size: u64,
+        max: u64,
+    },
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    Parse {
+        path: PathBuf,
+        source: serde_jsonrc::Error,
+    },
+    UnsupportedVersion {
+        path: PathBuf,
+        found: u32,
+        expected: u32,
+    },
+    CreateDir(std::io::Error),
+    Serialize(serde_jsonrc::Error),
+    WriteTemp(std::io::Error),
+    Commit(std::io::Error),
+}
+
+impl fmt::Display for SessionStateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Inspect { path, source } => {
+                write!(f, "failed to inspect session {path:?}: {source}")
+            }
+            Self::TooLarge { path, size, max } => {
+                write!(
+                    f,
+                    "session file {path:?} ({size} bytes) exceeds maximum supported size ({max} bytes)"
+                )
+            }
+            Self::Read { path, source } => write!(f, "failed to read session {path:?}: {source}"),
+            Self::Parse { path, source } => {
+                write!(f, "failed to parse session {path:?}: {source}")
+            }
+            Self::UnsupportedVersion {
+                path,
+                found,
+                expected,
+            } => write!(
+                f,
+                "unsupported session version {found} in {path:?} (expected {expected})"
+            ),
+            Self::CreateDir(source) => write!(f, "failed to create session directory: {source}"),
+            Self::Serialize(source) => write!(f, "failed to serialize session: {source}"),
+            Self::WriteTemp(source) => write!(f, "failed to write temporary session: {source}"),
+            Self::Commit(source) => write!(f, "failed to commit session file: {source}"),
+        }
+    }
+}
+
+impl std::error::Error for SessionStateError {}
 
 /// Version of the on-disk snapshot format.
 pub const SESSION_VERSION: u32 = 1;
@@ -108,7 +174,7 @@ pub fn session_path(config: &SessionConfig) -> PathBuf {
         .map(str::trim)
         .filter(|value| !value.is_empty())
     {
-        let path = PathBuf::from(expand_tilde(raw));
+        let path = expand_tilde(raw);
         if path.is_absolute() {
             return path;
         }
@@ -130,57 +196,68 @@ fn state_dir() -> Option<PathBuf> {
         .map(|dir| dir.join("way-edges"))
 }
 
-fn expand_tilde(path: &str) -> String {
+fn expand_tilde(path: &str) -> PathBuf {
     if let Some(rest) = path.strip_prefix("~/") {
         if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home)
-                .join(rest)
-                .to_string_lossy()
-                .into_owned();
+            return PathBuf::from(home).join(rest);
         }
     }
-    path.to_string()
+    PathBuf::from(path)
 }
 
-pub fn load_from(path: &Path) -> Result<Option<SessionSnapshot>, String> {
+fn temp_path_for(path: &Path) -> PathBuf {
+    let mut os = OsString::from(path.as_os_str());
+    os.push(format!(".tmp.{}", std::process::id()));
+    PathBuf::from(os)
+}
+
+pub fn load_from(path: &Path) -> Result<Option<SessionSnapshot>, SessionStateError> {
     let metadata = match std::fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("failed to inspect session {:?}: {error}", path)),
+        Err(source) => {
+            return Err(SessionStateError::Inspect {
+                path: path.to_path_buf(),
+                source,
+            })
+        }
     };
     if metadata.len() > MAX_SESSION_BYTES {
-        return Err(format!(
-            "session file {:?} exceeds the maximum supported size",
-            path
-        ));
+        return Err(SessionStateError::TooLarge {
+            path: path.to_path_buf(),
+            size: metadata.len(),
+            max: MAX_SESSION_BYTES,
+        });
     }
 
-    let content = std::fs::read_to_string(path)
-        .map_err(|error| format!("failed to read session {:?}: {error}", path))?;
-    let snapshot: SessionSnapshot = serde_jsonrc::from_str(&content)
-        .map_err(|error| format!("failed to parse session {:?}: {error}", path))?;
+    let content = std::fs::read_to_string(path).map_err(|source| SessionStateError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let snapshot: SessionSnapshot =
+        serde_jsonrc::from_str(&content).map_err(|source| SessionStateError::Parse {
+            path: path.to_path_buf(),
+            source,
+        })?;
     if snapshot.version != SESSION_VERSION {
-        return Err(format!(
-            "unsupported session version {} in {:?} (expected {})",
-            snapshot.version, path, SESSION_VERSION
-        ));
+        return Err(SessionStateError::UnsupportedVersion {
+            path: path.to_path_buf(),
+            found: snapshot.version,
+            expected: SESSION_VERSION,
+        });
     }
     Ok(Some(snapshot))
 }
 
-pub fn save_to(path: &Path, snapshot: &SessionSnapshot) -> Result<(), String> {
+pub fn save_to(path: &Path, snapshot: &SessionSnapshot) -> Result<(), SessionStateError> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("failed to create session directory: {error}"))?;
+        std::fs::create_dir_all(parent).map_err(SessionStateError::CreateDir)?;
     }
 
-    let content = serde_jsonrc::to_string_pretty(snapshot)
-        .map_err(|error| format!("failed to serialize session: {error}"))?;
-    let temporary = path.with_extension("jsonc.tmp");
-    std::fs::write(&temporary, content)
-        .map_err(|error| format!("failed to write temporary session: {error}"))?;
-    std::fs::rename(&temporary, path)
-        .map_err(|error| format!("failed to commit session file: {error}"))
+    let content = serde_jsonrc::to_string_pretty(snapshot).map_err(SessionStateError::Serialize)?;
+    let temporary = temp_path_for(path);
+    std::fs::write(&temporary, content).map_err(SessionStateError::WriteTemp)?;
+    std::fs::rename(&temporary, path).map_err(SessionStateError::Commit)
 }
 
 #[cfg(test)]

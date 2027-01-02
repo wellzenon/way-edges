@@ -127,7 +127,10 @@ impl NiriManager {
     pub fn set_session_active(&self, active: bool) {
         let should_fetch = {
             // Synchronize flag updates and cache clearing with dock registration/unregistration.
-            let mut cache = self.cache.write().unwrap();
+            let Ok(mut cache) = self.cache.write() else {
+                log::error!("Failed to lock Niri cache while updating session active state");
+                return;
+            };
             let previous = self.wants_windows();
             self.session_active.store(active, Ordering::Relaxed);
             if !active && !self.needs_windows.load(Ordering::Relaxed) {
@@ -254,10 +257,17 @@ impl NiriManager {
     // The registry lock keeps the union of all outputs stable through eviction.
     fn sync_icons(&self, registry: &DockRegistry) {
         let active = registry.active_icons();
-        let missing = self.icon_cache.write().unwrap().sync_pinned(active);
+        let Ok(mut icon_cache) = self.icon_cache.write() else {
+            log::error!("Failed to lock icon cache during sync");
+            return;
+        };
+        let missing = icon_cache.sync_pinned(active);
+        drop(icon_cache);
         for key in missing {
             ensure_icon_loaded(&self.icon_cache, key, |key| {
-                get_manager().dock_registry.read().unwrap().icon_ready(key);
+                if let Ok(reg) = get_manager().dock_registry.read() {
+                    reg.icon_ready(key);
+                }
             });
         }
     }
@@ -323,13 +333,15 @@ impl NiriManager {
     /// Resizes the column of a window by `delta` (proportion of the working area).
     /// Floating windows are resized in logical pixels instead.
     pub fn resize_window(&self, window_id: u64, delta: f64, output_width: f64) {
-        let is_floating = self
-            .cache
-            .read()
-            .unwrap()
+        let Ok(cache) = self.cache.read() else {
+            log::error!("Failed to read Niri cache while resizing window");
+            return;
+        };
+        let is_floating = cache
             .windows
             .get(&window_id)
             .is_some_and(|window| window.is_floating);
+        drop(cache);
 
         let Some(change) = window_width_change(is_floating, delta, output_width) else {
             return;
@@ -348,7 +360,10 @@ impl NiriManager {
             return;
         }
         let workspace_id = {
-            let cache = self.cache.read().unwrap();
+            let Ok(cache) = self.cache.read() else {
+                log::error!("Failed to read Niri cache while switching workspace");
+                return;
+            };
             workspace_id_by_offset(&cache.workspaces, output, delta)
         };
         let Some(workspace_id) = workspace_id else {
@@ -379,7 +394,7 @@ impl NiriManager {
     }
 
     /// Moves `window_id` to `workspace_id` at the 0-based `target_index` among the workspace's
-    /// remaining windows, executing the Niri IPC actions sequentially on one connection.
+    /// remaining windows, executing the Niri IPC actions sequentially through the action worker.
     pub fn move_window_to_workspace_position(
         &self,
         window_id: u64,
@@ -387,7 +402,10 @@ impl NiriManager {
         target_index: usize,
     ) {
         let (workspace_changed, target_col_index) = {
-            let cache = self.cache.read().unwrap();
+            let Ok(cache) = self.cache.read() else {
+                log::error!("Failed to read Niri cache while moving window");
+                return;
+            };
             let current_ws = cache.windows.get(&window_id).and_then(|w| w.workspace_id);
             let workspace_changed = current_ws != Some(workspace_id);
             let col_index =
@@ -395,34 +413,19 @@ impl NiriManager {
             (workspace_changed, col_index)
         };
 
-        get_backend_runtime_handle().spawn(async move {
-            let Ok(mut conn) = Connection::make_connection().await else {
-                return;
-            };
-            let _ = conn
-                .push_request(niri_ipc::Request::Action(niri_ipc::Action::FocusWindow {
-                    id: window_id,
-                }))
-                .await;
-            if workspace_changed {
-                let _ = conn
-                    .push_request(niri_ipc::Request::Action(
-                        niri_ipc::Action::MoveWindowToWorkspace {
-                            window_id: Some(window_id),
-                            reference: niri_ipc::WorkspaceReferenceArg::Id(workspace_id),
-                            focus: true,
-                        },
-                    ))
-                    .await;
-            }
-            if let Some(index) = target_col_index {
-                let _ = conn
-                    .push_request(niri_ipc::Request::Action(
-                        niri_ipc::Action::MoveColumnToIndex { index },
-                    ))
-                    .await;
-            }
-        });
+        let mut actions = Vec::with_capacity(3);
+        actions.push(niri_ipc::Action::FocusWindow { id: window_id });
+        if workspace_changed {
+            actions.push(niri_ipc::Action::MoveWindowToWorkspace {
+                window_id: Some(window_id),
+                reference: niri_ipc::WorkspaceReferenceArg::Id(workspace_id),
+                focus: true,
+            });
+        }
+        if let Some(index) = target_col_index {
+            actions.push(niri_ipc::Action::MoveColumnToIndex { index });
+        }
+        self.execute_actions(actions);
     }
 
     /// Moves `window_id` into a newly positioned workspace immediately before `before_workspace_id`
@@ -443,55 +446,20 @@ impl NiriManager {
             return;
         };
 
-        get_backend_runtime_handle().spawn(async move {
-            let Ok(mut conn) = Connection::make_connection().await else {
-                log::warn!("Failed to connect to Niri IPC for new workspace move");
-                return;
-            };
-            if let Err(err) = conn
-                .push_request(niri_ipc::Request::Action(niri_ipc::Action::FocusWindow {
-                    id: window_id,
-                }))
-                .await
-            {
-                log::warn!("Failed to focus window {window_id}: {err}");
-                return;
-            }
-            if let Err(err) = conn
-                .push_request(niri_ipc::Request::Action(
-                    niri_ipc::Action::MoveWindowToWorkspace {
-                        window_id: Some(window_id),
-                        reference: niri_ipc::WorkspaceReferenceArg::Id(plan.empty_workspace_id),
-                        focus: true,
-                    },
-                ))
-                .await
-            {
-                log::warn!(
-                    "Failed to move window {window_id} to empty workspace {}: {err}",
-                    plan.empty_workspace_id
-                );
-                return;
-            }
-            if let Some(index) = plan.target_index {
-                if let Err(err) = conn
-                    .push_request(niri_ipc::Request::Action(
-                        niri_ipc::Action::MoveWorkspaceToIndex {
-                            index,
-                            reference: Some(niri_ipc::WorkspaceReferenceArg::Id(
-                                plan.empty_workspace_id,
-                            )),
-                        },
-                    ))
-                    .await
-                {
-                    log::warn!(
-                        "Failed to move workspace {} to index {index}: {err}",
-                        plan.empty_workspace_id
-                    );
-                }
-            }
+        let mut actions = Vec::with_capacity(3);
+        actions.push(niri_ipc::Action::FocusWindow { id: window_id });
+        actions.push(niri_ipc::Action::MoveWindowToWorkspace {
+            window_id: Some(window_id),
+            reference: niri_ipc::WorkspaceReferenceArg::Id(plan.empty_workspace_id),
+            focus: true,
         });
+        if let Some(index) = plan.target_index {
+            actions.push(niri_ipc::Action::MoveWorkspaceToIndex {
+                index,
+                reference: Some(niri_ipc::WorkspaceReferenceArg::Id(plan.empty_workspace_id)),
+            });
+        }
+        self.execute_actions(actions);
     }
 
     /// Returns a clone of the shared icon cache `Arc` for the dock frontend.

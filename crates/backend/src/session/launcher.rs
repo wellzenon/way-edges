@@ -5,7 +5,8 @@
 //! handed to Niri through `Action::Spawn`, so the application starts in the
 //! compositor's environment instead of the daemon's.
 
-use std::path::Path;
+use std::fmt;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use niri_ipc::Action;
@@ -16,6 +17,53 @@ use crate::desktop::exec::{
 use crate::desktop::parse_raw_desktop;
 
 use super::applications::find_desktop_file_path;
+
+#[derive(Debug)]
+enum LaunchError {
+    ReadDesktop {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    MissingDesktopSection(PathBuf),
+    MissingExec(PathBuf),
+    InvalidExec {
+        app_id: String,
+        exec: String,
+    },
+    NoTerminal(String),
+    InvalidTerminal(String),
+}
+
+impl fmt::Display for LaunchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ReadDesktop { path, source } => {
+                write!(
+                    f,
+                    "could not read desktop entry {}: {source}",
+                    path.display()
+                )
+            }
+            Self::MissingDesktopSection(path) => {
+                write!(
+                    f,
+                    "desktop entry {} has no [Desktop Entry] section",
+                    path.display()
+                )
+            }
+            Self::MissingExec(path) => {
+                write!(f, "desktop entry {} has no Exec field", path.display())
+            }
+            Self::InvalidExec { app_id, exec } => {
+                write!(f, "invalid Exec field for {app_id}: {exec:?}")
+            }
+            Self::NoTerminal(app_id) => write!(f, "no terminal configured for {app_id}"),
+            Self::InvalidTerminal(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl std::error::Error for LaunchError {}
 
 /// Builds the Niri spawn action for `app_id`, or returns `None` when the
 /// desktop entry cannot be resolved.
@@ -29,24 +77,22 @@ pub fn launch_action(app_id: &str) -> Option<Action> {
     }
 }
 
-fn build_launch_command(app_id: &str) -> Result<Vec<String>, String> {
+fn build_launch_command(app_id: &str) -> Result<Vec<String>, LaunchError> {
     let application = match find_desktop_file_path(app_id) {
         Some(path) => {
-            let content = std::fs::read_to_string(&path).map_err(|error| {
-                format!("could not read desktop entry {}: {error}", path.display())
-            })?;
-            let entry = parse_raw_desktop(&content).ok_or_else(|| {
-                format!(
-                    "desktop entry {} has no [Desktop Entry] section",
-                    path.display()
-                )
-            })?;
+            let content =
+                std::fs::read_to_string(&path).map_err(|source| LaunchError::ReadDesktop {
+                    path: path.clone(),
+                    source,
+                })?;
+            let entry = parse_raw_desktop(&content)
+                .ok_or_else(|| LaunchError::MissingDesktopSection(path.clone()))?;
             let exec = entry
                 .exec
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or_else(|| format!("desktop entry {} has no Exec field", path.display()))?;
+                .ok_or_else(|| LaunchError::MissingExec(path.clone()))?;
             let ctx = ExecExpandContext {
                 icon: entry.icon.as_deref(),
                 name: entry.name.as_deref(),
@@ -76,17 +122,21 @@ fn prepare_exec_args(
     app_id: &str,
     terminal: bool,
     ctx: ExecExpandContext<'_>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, LaunchError> {
     let application = expand_exec_args(exec, ctx)
         .filter(|args| !args.is_empty())
-        .ok_or_else(|| format!("invalid Exec field for {app_id}: {exec:?}"))?;
+        .ok_or_else(|| LaunchError::InvalidExec {
+            app_id: app_id.to_owned(),
+            exec: exec.to_owned(),
+        })?;
     if !terminal {
         return Ok(application);
     }
 
     let terminal =
-        resolve_terminal(None).ok_or_else(|| format!("no terminal configured for {app_id}"))?;
+        resolve_terminal(None).ok_or_else(|| LaunchError::NoTerminal(app_id.to_owned()))?;
     prepare_terminal_args(application, Some(app_id), &terminal)
+        .map_err(LaunchError::InvalidTerminal)
 }
 
 fn is_flatpak() -> bool {
