@@ -1012,7 +1012,7 @@ dock {
 
             //workspaces
             assert_eq!(dock_config.workspaces.font_size, 12);
-            assert_eq!(dock_config.workspaces.show_titles, true);
+            assert!(dock_config.workspaces.show_titles);
             assert_eq!(
                 dock_config.workspaces.fg_color,
                 parse_color("#ffffff").unwrap()
@@ -1064,7 +1064,7 @@ dock {
                 dock_config.windows.show_titles,
                 ShowTitles::Always
             ));
-            assert_eq!(dock_config.windows.wrap_titles, true);
+            assert!(dock_config.windows.wrap_titles);
             assert_eq!(dock_config.windows.icon_theme.as_ref().unwrap(), "Adwaita");
             assert_eq!(dock_config.windows.icon_size, 24.0);
             assert_eq!(dock_config.windows.line_height, 1.3);

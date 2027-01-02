@@ -46,8 +46,8 @@ pub enum WidgetConf {
     Slider(Slide),
     Workspace(Workspace),
     WrapBox(WrapBox),
-    Dock(Dock),
-    AppMenu(AppMenu),
+    Dock(Box<Dock>),
+    AppMenu(Box<AppMenu>),
 }
 impl WidgetConf {
     pub fn common(&self) -> &common::CommonConfig {

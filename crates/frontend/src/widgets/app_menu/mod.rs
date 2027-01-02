@@ -15,6 +15,7 @@ use calloop::channel::Sender;
 use calloop::ping::Ping;
 use config::def::widgets::app_menu::AppMenuConfig;
 use smithay_client_toolkit::seat::keyboard::Keysym;
+use smithay_client_toolkit::seat::pointer::BTN_LEFT;
 use smithay_client_toolkit::shell::WaylandSurface;
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -26,22 +27,21 @@ use crate::widgets::WidgetContext;
 
 use layout::AppMenuLayout;
 
-const BTN_LEFT: u32 = 272;
-
 #[derive(Debug)]
 pub(super) enum CachedIcon {
     Ready(ImageSurface),
     NotFound,
 }
 
+/// Bounded FIFO surface cache for rendered application icons.
 #[derive(Debug)]
-pub(super) struct IconSurfaceLru {
+pub(super) struct IconSurfaceCache {
     entries: HashMap<Arc<str>, CachedIcon>,
     order: VecDeque<Arc<str>>,
     capacity: usize,
 }
 
-impl IconSurfaceLru {
+impl IconSurfaceCache {
     fn new(capacity: usize) -> Self {
         Self {
             entries: HashMap::new(),
@@ -96,7 +96,7 @@ pub struct AppMenuCtx {
     keyboard_focused: bool,
     frames: FrameBuffers,
     text_cache: draw::TextCache,
-    icon_surfaces: IconSurfaceLru,
+    icon_surfaces: IconSurfaceCache,
     icons_dirty: bool,
     pending_icons: bool,
     icon_ping: Ping,
@@ -216,6 +216,47 @@ impl AppMenuCtx {
         }
         true
     }
+
+    fn navigate_selection(&mut self, dx: isize, dy: isize) -> KeyboardOutcome {
+        self.selected = self
+            .layout
+            .navigate(self.selected, self.filtered.len(), dx, dy);
+        let next_scroll =
+            self.layout
+                .ensure_visible(self.selected, self.filtered.len(), self.scroll_offset);
+        if (next_scroll - self.scroll_offset).abs() > 0.1 {
+            self.scroll_offset = next_scroll;
+            self.icons_dirty = true;
+        }
+        KeyboardOutcome {
+            redraw: true,
+            consumed: true,
+            unpin: false,
+        }
+    }
+
+    fn delete_prev_word(&mut self) -> KeyboardOutcome {
+        if self.query.is_empty() {
+            return KeyboardOutcome {
+                redraw: false,
+                consumed: true,
+                unpin: false,
+            };
+        }
+        let trimmed = self.query.trim_end();
+        let cut = trimmed
+            .rfind(char::is_whitespace)
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        self.query.truncate(cut);
+        let entries = Arc::clone(&self.catalog_state.borrow().entries);
+        self.recompute_filter(&entries);
+        KeyboardOutcome {
+            redraw: true,
+            consumed: true,
+            unpin: false,
+        }
+    }
 }
 
 impl WidgetContext for AppMenuCtx {
@@ -326,83 +367,14 @@ impl WidgetContext for AppMenuCtx {
                     unpin: launched && self.unpin_on_action,
                 }
             }
-            Keysym::Left | Keysym::ISO_Left_Tab => {
-                self.selected = self
-                    .layout
-                    .navigate(self.selected, self.filtered.len(), -1, 0);
-                let next_scroll = self.layout.ensure_visible(
-                    self.selected,
-                    self.filtered.len(),
-                    self.scroll_offset,
-                );
-                if (next_scroll - self.scroll_offset).abs() > 0.1 {
-                    self.scroll_offset = next_scroll;
-                    self.icons_dirty = true;
-                }
-                KeyboardOutcome {
-                    redraw: true,
-                    consumed: true,
-                    unpin: false,
-                }
-            }
-            Keysym::Right | Keysym::Tab => {
-                self.selected = self
-                    .layout
-                    .navigate(self.selected, self.filtered.len(), 1, 0);
-                let next_scroll = self.layout.ensure_visible(
-                    self.selected,
-                    self.filtered.len(),
-                    self.scroll_offset,
-                );
-                if (next_scroll - self.scroll_offset).abs() > 0.1 {
-                    self.scroll_offset = next_scroll;
-                    self.icons_dirty = true;
-                }
-                KeyboardOutcome {
-                    redraw: true,
-                    consumed: true,
-                    unpin: false,
-                }
-            }
-            Keysym::Up => {
-                self.selected = self
-                    .layout
-                    .navigate(self.selected, self.filtered.len(), 0, -1);
-                let next_scroll = self.layout.ensure_visible(
-                    self.selected,
-                    self.filtered.len(),
-                    self.scroll_offset,
-                );
-                if (next_scroll - self.scroll_offset).abs() > 0.1 {
-                    self.scroll_offset = next_scroll;
-                    self.icons_dirty = true;
-                }
-                KeyboardOutcome {
-                    redraw: true,
-                    consumed: true,
-                    unpin: false,
-                }
-            }
-            Keysym::Down => {
-                self.selected = self
-                    .layout
-                    .navigate(self.selected, self.filtered.len(), 0, 1);
-                let next_scroll = self.layout.ensure_visible(
-                    self.selected,
-                    self.filtered.len(),
-                    self.scroll_offset,
-                );
-                if (next_scroll - self.scroll_offset).abs() > 0.1 {
-                    self.scroll_offset = next_scroll;
-                    self.icons_dirty = true;
-                }
-                KeyboardOutcome {
-                    redraw: true,
-                    consumed: true,
-                    unpin: false,
-                }
-            }
+            Keysym::Left | Keysym::ISO_Left_Tab => self.navigate_selection(-1, 0),
+            Keysym::Right | Keysym::Tab => self.navigate_selection(1, 0),
+            Keysym::Up => self.navigate_selection(0, -1),
+            Keysym::Down => self.navigate_selection(0, 1),
             Keysym::BackSpace => {
+                if event.modifiers.ctrl {
+                    return self.delete_prev_word();
+                }
                 if self.query.is_empty() {
                     return KeyboardOutcome {
                         redraw: false,
@@ -410,16 +382,7 @@ impl WidgetContext for AppMenuCtx {
                         unpin: false,
                     };
                 }
-                if event.modifiers.ctrl {
-                    let trimmed = self.query.trim_end();
-                    let cut = trimmed
-                        .rfind(char::is_whitespace)
-                        .map(|i| i + 1)
-                        .unwrap_or(0);
-                    self.query.truncate(cut);
-                } else {
-                    self.query.pop();
-                }
+                self.query.pop();
                 let entries = Arc::clone(&self.catalog_state.borrow().entries);
                 self.recompute_filter(&entries);
                 KeyboardOutcome {
@@ -445,28 +408,7 @@ impl WidgetContext for AppMenuCtx {
                     unpin: false,
                 }
             }
-            Keysym::w if event.modifiers.ctrl => {
-                if !self.query.is_empty() {
-                    let trimmed = self.query.trim_end();
-                    let cut = trimmed
-                        .rfind(char::is_whitespace)
-                        .map(|i| i + 1)
-                        .unwrap_or(0);
-                    self.query.truncate(cut);
-                    let entries = Arc::clone(&self.catalog_state.borrow().entries);
-                    self.recompute_filter(&entries);
-                    return KeyboardOutcome {
-                        redraw: true,
-                        consumed: true,
-                        unpin: false,
-                    };
-                }
-                KeyboardOutcome {
-                    redraw: false,
-                    consumed: true,
-                    unpin: false,
-                }
-            }
+            Keysym::w if event.modifiers.ctrl => self.delete_prev_word(),
             _ => {
                 if !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo {
                     if let Some(text) = &event.utf8 {
@@ -560,7 +502,7 @@ pub fn init_widget(builder: &mut WidgetBuilder, config: AppMenuConfig) -> impl W
         keyboard_focused: false,
         frames: FrameBuffers::default(),
         text_cache: draw::TextCache::default(),
-        icon_surfaces: IconSurfaceLru::new(icon_lru_cap),
+        icon_surfaces: IconSurfaceCache::new(icon_lru_cap),
         icons_dirty: true,
         pending_icons: false,
         icon_ping,
@@ -575,13 +517,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn icon_surface_lru_bounds_capacity_and_caches_not_found() {
-        let mut lru = IconSurfaceLru::new(2);
-        lru.insert(Arc::from("a"), CachedIcon::NotFound);
-        lru.insert(Arc::from("b"), CachedIcon::NotFound);
-        lru.insert(Arc::from("c"), CachedIcon::NotFound);
-        assert!(!lru.contains("a"));
-        assert!(matches!(lru.get("b"), Some(CachedIcon::NotFound)));
-        assert!(matches!(lru.get("c"), Some(CachedIcon::NotFound)));
+    fn icon_surface_cache_bounds_capacity_and_caches_not_found() {
+        let mut cache = IconSurfaceCache::new(2);
+        cache.insert(Arc::from("a"), CachedIcon::NotFound);
+        cache.insert(Arc::from("b"), CachedIcon::NotFound);
+        cache.insert(Arc::from("c"), CachedIcon::NotFound);
+        assert!(!cache.contains("a"));
+        assert!(matches!(cache.get("b"), Some(CachedIcon::NotFound)));
+        assert!(matches!(cache.get("c"), Some(CachedIcon::NotFound)));
     }
 }

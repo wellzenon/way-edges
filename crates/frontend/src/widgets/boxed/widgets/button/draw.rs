@@ -74,7 +74,9 @@ pub fn draw_button(
         .max(1.0);
 
     let surface = frames.next(total_w as i32, total_h as i32);
-    let cr = Context::new(&surface).expect("Failed to create cairo context");
+    let Ok(cr) = Context::new(&surface) else {
+        return (surface, (total_w, total_h));
+    };
 
     draw_rounded_rect(
         &cr,

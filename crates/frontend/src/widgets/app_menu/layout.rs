@@ -188,9 +188,11 @@ mod tests {
 
     #[test]
     fn hit_test_scroll_and_2d_navigation_handle_partial_rows_and_empty_lists() {
-        let mut cfg = AppMenuConfig::default();
-        cfg.columns = 4;
-        cfg.visible_rows = 2;
+        let cfg = AppMenuConfig {
+            columns: 4,
+            visible_rows: 2,
+            ..Default::default()
+        };
         let layout = AppMenuLayout::compute(&cfg);
 
         assert_eq!(layout.max_scroll(0), 0.0);

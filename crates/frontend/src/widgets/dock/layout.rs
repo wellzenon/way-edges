@@ -5,7 +5,7 @@ use backend::dock::DockData;
 use cairo::{ImageSurface, Rectangle};
 use config::def::shared::NumMargins;
 use config::def::widgets::dock::{DockConfig, DockInsets, DockWidgetSection, ShowTitles};
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
+use cosmic_text::{Family, FontSystem};
 
 #[derive(Debug, Clone, Copy)]
 pub struct MarginsF64 {
@@ -246,6 +246,12 @@ impl WidthCache {
             text.clone_into(old);
         }
         *width
+    }
+}
+
+impl Default for DockLayout {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -1866,22 +1872,9 @@ pub fn measure_text(
     font_size: f32,
     font_family: Family,
 ) -> (f64, f64) {
-    let metrics = Metrics::new(font_size, font_size);
-    let mut buffer = Buffer::new(font_system, metrics);
-
-    let attrs = Attrs::new().family(font_family);
-    buffer.set_text(font_system, text, &attrs, Shaping::Advanced);
-    buffer.shape_until_scroll(font_system, false);
-
-    let width = buffer
-        .layout_runs()
-        .map(|run| run.line_w)
-        .max_by(|a, b| a.partial_cmp(b).unwrap())
-        .unwrap_or(0.0);
-
-    let height = buffer.layout_runs().count() as f32 * font_size;
-
-    ((width as f64).ceil(), (height as f64).ceil())
+    let (width, height, _) =
+        crate::widgets::render::shape_text(font_system, text, font_size, 1.0, font_family);
+    (width.ceil(), height.ceil())
 }
 
 #[cfg(test)]

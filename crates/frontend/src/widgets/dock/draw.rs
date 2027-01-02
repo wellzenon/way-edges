@@ -65,7 +65,7 @@ fn draw_dashed_placeholder(
 
     rounded_rect_path(cr, x, y, w, h, radius);
     cairo_set_color(cr, bg_color);
-    cr.fill().unwrap();
+    let _ = cr.fill();
 
     let half = line_width / 2.0;
     rounded_rect_path(
@@ -79,7 +79,7 @@ fn draw_dashed_placeholder(
     cr.set_line_width(line_width);
     cr.set_dash(dash, 0.0);
     cairo_set_color(cr, border_color);
-    cr.stroke().unwrap();
+    let _ = cr.stroke();
     cr.set_dash(&[], 0.0);
 }
 
@@ -120,7 +120,7 @@ fn paint_text(
         return;
     }
 
-    cr.save().unwrap();
+    let _ = cr.save();
     cr.rectangle(x, y, w_limit, h_limit);
     cr.clip();
 
@@ -161,7 +161,7 @@ fn paint_text(
             glyph_cache,
         );
     }
-    cr.restore().unwrap();
+    let _ = cr.restore();
 }
 
 #[derive(Debug, Default)]
@@ -188,16 +188,18 @@ pub(super) fn paint(
     let wk_show_titles = config.workspaces.show_titles;
 
     let win_show_titles = config.windows.show_titles;
-    let win_title_width = config.windows.title_width as f64;
+    let win_title_width = config.windows.title_width;
     let win_wrap_titles = config.windows.wrap_titles;
     let win_font_size = config.windows.font_size;
     let win_line_height = config.windows.line_height;
 
-    let icon_size = config.windows.icon_size as f64;
+    let icon_size = config.windows.icon_size;
     let has_icon = win_show_titles != ShowTitles::Only;
 
     let style = config.resolved_style();
-    let cr = Context::new(surface).expect("Failed to create Cairo context");
+    let Ok(cr) = Context::new(surface) else {
+        return;
+    };
 
     draw_rounded_rect(
         &cr,
@@ -326,7 +328,7 @@ pub(super) fn paint(
         }
         let clip_workspace = wksp.opacity < 0.999;
         if clip_workspace {
-            cr.save().unwrap();
+            let _ = cr.save();
             cr.rectangle(
                 wksp.rect.x(),
                 wksp.rect.y(),
@@ -383,7 +385,7 @@ pub(super) fn paint(
                 wksp.rail_rect.width(),
                 wksp.rail_rect.height(),
             );
-            cr.fill().unwrap();
+            let _ = cr.fill();
         }
         if wksp.status_rect.width() > 0.0 {
             paint_text(
@@ -456,17 +458,19 @@ pub(super) fn paint(
 
             if has_icon && win.icon_rect.width() > 0.0 {
                 if let Some(icon_surface) = icon_surface_cache.get(&win.icon_key) {
-                    cr.save().unwrap();
+                    let _ = cr.save();
                     if icon_surface.type_() == SurfaceType::Image {
-                        cr.set_source_surface(icon_surface, win.icon_rect.x(), win.icon_rect.y())
-                            .unwrap();
-                        cr.paint_with_alpha(icon_opacity).unwrap();
+                        let _ = cr.set_source_surface(
+                            icon_surface,
+                            win.icon_rect.x(),
+                            win.icon_rect.y(),
+                        );
+                        let _ = cr.paint_with_alpha(icon_opacity);
                     } else {
                         cairo_set_color(&cr, text_color);
-                        cr.mask_surface(icon_surface, win.icon_rect.x(), win.icon_rect.y())
-                            .unwrap();
+                        let _ = cr.mask_surface(icon_surface, win.icon_rect.x(), win.icon_rect.y());
                     }
-                    cr.restore().unwrap();
+                    let _ = cr.restore();
                 } else {
                     let char_icon: String = if !win.fallback_char.is_empty() {
                         win.fallback_char.to_uppercase()
@@ -540,7 +544,7 @@ pub(super) fn paint(
         }
 
         if clip_workspace {
-            cr.restore().unwrap();
+            let _ = cr.restore();
         }
     }
     if let Some(selection) = layout.selection {
@@ -567,20 +571,20 @@ pub(super) fn paint(
         cr.move_to(right - corner, bottom);
         cr.line_to(right, bottom);
         cr.line_to(right, bottom - corner);
-        cr.stroke().unwrap();
+        let _ = cr.stroke();
         if let Some((x, y)) = selection.marker {
             if !layout.is_vertical {
                 cr.set_line_width(2.0);
                 cr.move_to(x, y + 4.0);
                 cr.line_to(x, rect.y() - 3.0);
-                cr.stroke().unwrap();
+                let _ = cr.stroke();
             }
             cr.move_to(x, y - 4.0);
             cr.line_to(x + 4.0, y);
             cr.line_to(x, y + 4.0);
             cr.line_to(x - 4.0, y);
             cr.close_path();
-            cr.fill().unwrap();
+            let _ = cr.fill();
         }
     }
 
@@ -628,17 +632,15 @@ pub(super) fn paint(
                 item.icon_size.1,
             );
             if let Some(icon_surface) = icon_surface_cache.get(&item.icon_key) {
-                cr.save().unwrap();
+                let _ = cr.save();
                 if icon_surface.type_() == SurfaceType::Image {
-                    cr.set_source_surface(icon_surface, icon_rect.x(), icon_rect.y())
-                        .unwrap();
-                    cr.paint_with_alpha(icon_opacity).unwrap();
+                    let _ = cr.set_source_surface(icon_surface, icon_rect.x(), icon_rect.y());
+                    let _ = cr.paint_with_alpha(icon_opacity);
                 } else {
                     cairo_set_color(&cr, fg_color);
-                    cr.mask_surface(icon_surface, icon_rect.x(), icon_rect.y())
-                        .unwrap();
+                    let _ = cr.mask_surface(icon_surface, icon_rect.x(), icon_rect.y());
                 }
-                cr.restore().unwrap();
+                let _ = cr.restore();
             } else {
                 let char_icon: String = if !item.fallback_char.is_empty() {
                     item.fallback_char.to_uppercase()
@@ -1112,8 +1114,10 @@ mod tests {
         use crate::widgets::dock::layout::DockWidgetSizes;
         use backend::dock::DockData;
 
-        let mut config = DockConfig::default();
-        config.color = Color::rgba(0, 0, 0, 255);
+        let mut config = DockConfig {
+            color: Color::rgba(0, 0, 0, 255),
+            ..Default::default()
+        };
         config.widgets_start.separator_width = 2.0;
         config.widgets_start.separator_color = Color::rgba(0, 0, 255, 255);
 

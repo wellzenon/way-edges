@@ -15,6 +15,7 @@ use cairo::ImageSurface;
 use config::def::widgets::dock::{DockConfig, ScrollAction, ShowTitles};
 use cosmic_text::{FontSystem, SwashCache};
 use smithay_client_toolkit::output::OutputInfo;
+use smithay_client_toolkit::seat::pointer::{BTN_LEFT, BTN_MIDDLE};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -169,7 +170,9 @@ impl DockCtx {
         self.icon_surface_cache
             .retain(|key, _| active.contains(key.app_id.as_str()));
         let mut resized = false;
-        let backend_cache = self.handler.icon_cache().read().unwrap();
+        let Ok(backend_cache) = self.handler.icon_cache().read() else {
+            return false;
+        };
         let config = &self.config.windows;
 
         for app_id in active {
@@ -488,8 +491,8 @@ impl WidgetContext for DockCtx {
                 } else {
                     self.last_layout.update_hover(self.pointer_position)
                 };
-                let is_left = button == 272;
-                let is_middle = button == 274;
+                let is_left = button == BTN_LEFT;
+                let is_middle = button == BTN_MIDDLE;
 
                 if let Some((ws_id, win_idx, item)) =
                     self.last_layout.find_clicked_item_with_workspace(x, y)
@@ -541,7 +544,7 @@ impl WidgetContext for DockCtx {
                         return route.redraw || hover_changed;
                     }
                 }
-                if button == 272 {
+                if button == BTN_LEFT {
                     match self
                         .drag
                         .release((x, y), &self.last_layout, self.transition.is_some())

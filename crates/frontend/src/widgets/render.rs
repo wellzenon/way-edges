@@ -140,7 +140,7 @@ pub struct CachedGlyph {
     pub top: i32,
 }
 
-/// Bounded glyph raster cache backed by Cairo surfaces.
+/// Bounded FIFO glyph raster cache backed by Cairo surfaces.
 /// Uses `Format::A8` for monochrome glyphs (4x smaller than ARgb32) and
 /// `Format::ARgb32` only for color emoji glyphs, never retaining a duplicate
 /// bitmap copy inside `SwashCache`.
@@ -272,6 +272,9 @@ pub struct CachedText {
     pub width: f64,
     pub height: f64,
     pub font_size: i32,
+    pub line_height: f64,
+    pub wrap: bool,
+    pub overflow: TextOverflow,
     pub buffer: Buffer,
     pub max_line_w: f64,
     pub line_count: usize,
@@ -347,9 +350,12 @@ impl<K: Eq + Hash> TextCache<K> {
                             .collect();
                         let mut low = 0;
                         let mut high = boundaries.len() - 1;
+                        let mut candidate = String::with_capacity(text.len() + '…'.len_utf8());
                         while low < high {
                             let middle = (low + high).div_ceil(2);
-                            let candidate = format!("{}…", &text[..boundaries[middle]]);
+                            candidate.clear();
+                            candidate.push_str(&text[..boundaries[middle]]);
+                            candidate.push('…');
                             buffer.set_text(fonts, &candidate, &attrs, Shaping::Advanced);
                             buffer.shape_until_scroll(fonts, true);
                             if buffer.layout_runs().all(|run| run.line_w <= w_limit as f32) {
@@ -358,7 +364,9 @@ impl<K: Eq + Hash> TextCache<K> {
                                 high = middle - 1;
                             }
                         }
-                        let candidate = format!("{}…", &text[..boundaries[low]]);
+                        candidate.clear();
+                        candidate.push_str(&text[..boundaries[low]]);
+                        candidate.push('…');
                         buffer.set_text(fonts, &candidate, &attrs, Shaping::Advanced);
                         buffer.shape_until_scroll(fonts, true);
                     }
@@ -377,6 +385,9 @@ impl<K: Eq + Hash> TextCache<K> {
                 width: width_key,
                 height: height_key,
                 font_size,
+                line_height,
+                wrap,
+                overflow,
                 buffer,
                 max_line_w,
                 line_count,
@@ -392,6 +403,9 @@ impl<K: Eq + Hash> TextCache<K> {
                     || old.width != width_key
                     || old.height != height_key
                     || old.font_size != font_size
+                    || old.line_height != line_height
+                    || old.wrap != wrap
+                    || old.overflow != overflow
                 {
                     entry.insert(shape(fonts));
                 }

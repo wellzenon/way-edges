@@ -10,7 +10,7 @@ use crate::widgets::render::{
 };
 
 use super::layout::AppMenuLayout;
-use super::{CachedIcon, IconSurfaceLru};
+use super::{CachedIcon, IconSurfaceCache};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum TextSlot {
@@ -81,7 +81,7 @@ pub(super) fn paint(
     selected: usize,
     hovered: Option<usize>,
     scroll_offset: f64,
-    icons: &IconSurfaceLru,
+    icons: &IconSurfaceCache,
     fonts: &mut FontSystem,
     swash: &mut SwashCache,
     glyphs: &mut GlyphCache,

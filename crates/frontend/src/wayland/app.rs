@@ -204,7 +204,7 @@ impl App {
             backend::session::reconfigure(config.session.clone());
         }
         self.widget_map = config
-            .and_then(|c| WidgetMap::new(c.widgets.clone(), self))
+            .and_then(|c| WidgetMap::new(c.widgets, self))
             .unwrap_or_else(|e| {
                 log::error!("Failed to load widgets: {e}");
                 WidgetMap(HashMap::new())
@@ -707,11 +707,13 @@ impl Widget {
                 })
             }
             config::def::WidgetConf::Dock(c) => {
+                let c = *c;
                 ws!(c, config::def::Dock, "dock", |b, w, m, s| {
                     Box::new(dock::init_widget(b, s, w, &m))
                 })
             }
             config::def::WidgetConf::AppMenu(c) => {
+                let c = *c;
                 ws!(c, config::def::AppMenu, "app-menu", |b, w, _, _| {
                     Box::new(app_menu::init_widget(b, w))
                 })

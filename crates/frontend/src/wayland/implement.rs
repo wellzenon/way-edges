@@ -321,7 +321,9 @@ impl KeyboardHandler for App {
     ) {
         self.keyboard_focus = Some(surface.clone());
         if let Some(w) = SurfaceData::from_wl(surface).get_widget() {
-            w.lock().unwrap().on_keyboard_focus(self, true);
+            if let Ok(mut wg) = w.lock() {
+                wg.on_keyboard_focus(self, true);
+            }
         }
     }
 
@@ -337,7 +339,9 @@ impl KeyboardHandler for App {
             self.keyboard_focus = None;
         }
         if let Some(w) = SurfaceData::from_wl(surface).get_widget() {
-            w.lock().unwrap().on_keyboard_focus(self, false);
+            if let Ok(mut wg) = w.lock() {
+                wg.on_keyboard_focus(self, false);
+            }
         }
     }
 
@@ -401,7 +405,9 @@ impl App {
             modifiers: self.keyboard_modifiers,
             repeat,
         };
-        w.lock().unwrap().on_keyboard_event(self, input);
+        if let Ok(mut wg) = w.lock() {
+            wg.on_keyboard_event(self, input);
+        };
     }
 }
 

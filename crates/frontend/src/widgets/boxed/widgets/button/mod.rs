@@ -5,6 +5,7 @@ use cairo::ImageSurface;
 use calloop::channel::Sender;
 use config::def::widgets::boxed::button::BoxedButtonConfig;
 use cosmic_text::Buffer;
+use smithay_client_toolkit::seat::pointer::BTN_LEFT;
 use wayland_client::protocol::{wl_output::WlOutput, wl_surface::WlSurface};
 
 use crate::{
@@ -16,8 +17,6 @@ use crate::{
         render::{bgra_to_surface, shape_text, with_render_context, FrameBuffers},
     },
 };
-
-const BTN_LEFT: u32 = 272;
 
 fn is_glyph_icon(icon: &str) -> bool {
     let trimmed = icon.trim();

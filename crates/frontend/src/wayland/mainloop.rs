@@ -75,14 +75,16 @@ pub fn run_app(show_mouse_key: bool) {
         widget_map: WidgetMap::default(),
     };
 
-    event_loop
+    if let Err(err) = event_loop
         .handle()
         .insert_source(action_rx, |event, _, app| {
             if let calloop::channel::Event::Msg(action) = event {
                 app.handle_action(action);
             }
         })
-        .unwrap();
+    {
+        log::error!("Failed to register app action channel: {err}");
+    }
 
     init_backend_runtime_handle();
 
