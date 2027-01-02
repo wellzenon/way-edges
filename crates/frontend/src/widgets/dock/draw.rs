@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use backend::dock::icons::IconKey;
 use cairo::{Context, ImageSurface, Rectangle, SurfaceType};
-use config::def::widgets::dock::{DockConfig, ShowTitles};
+use config::def::widgets::dock::{DockConfig, ResolvedDockStyle, ShowTitles};
 use cosmic_text::{Color, FontSystem, SwashCache};
 use util::color::cairo_set_color;
 
@@ -12,7 +12,7 @@ use crate::widgets::render::{
 };
 
 use super::drag::ActiveDrag;
-use super::layout::{DockLayout, DockPlaceholder};
+use super::layout::{DockLayout, DockPlaceholder, WorkspaceKey};
 
 fn scale_alpha(color: Color, factor: f64) -> Color {
     Color::rgba(
@@ -28,6 +28,7 @@ fn draw_dashed_placeholder(
     placeholder: DockPlaceholder,
     workspace_opacity: f64,
     config: &DockConfig,
+    style: &ResolvedDockStyle,
 ) {
     let opacity = (placeholder.opacity * workspace_opacity).clamp(0.0, 1.0);
     if opacity <= 0.001 {
@@ -42,10 +43,7 @@ fn draw_dashed_placeholder(
         return;
     }
 
-    let radius = config
-        .windows
-        .border_radius
-        .max(config.border_radius.min(6.0));
+    let radius = style.windows.border_radius;
     let (base_color, fill_alpha, stroke_alpha, line_width, dash): (Color, u8, u8, f64, &[f64]) =
         if placeholder.active {
             (config.workspaces.active_fg_color, 30, 220, 2.0, &[6.0, 4.0])
@@ -88,7 +86,7 @@ fn draw_dashed_placeholder(
 // Each slot has fixed typography for the lifetime of this Dock config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum TextSlot {
-    Workspace(Option<u64>),
+    Workspace(WorkspaceKey),
     Status,
     Icon(u64),
     Title(u64),
@@ -198,14 +196,15 @@ pub(super) fn paint(
     let icon_size = config.windows.icon_size as f64;
     let has_icon = win_show_titles != ShowTitles::Only;
 
+    let style = config.resolved_style();
     let cr = Context::new(surface).expect("Failed to create Cairo context");
 
     draw_rounded_rect(
         &cr,
         &layout.rect,
-        config.border_radius,
-        config.border_width,
-        config.border_color,
+        style.dock.border_radius,
+        style.dock.border_width,
+        style.dock.border_color,
         config.color,
     );
 
@@ -237,21 +236,21 @@ pub(super) fn paint(
         let (wk_bg_color, wk_border_color) = if wksp.is_focused {
             (
                 scale_alpha(config.workspaces.active_bg_color, wksp.opacity),
-                scale_alpha(config.workspaces.active_border_color, wksp.opacity),
+                scale_alpha(style.workspaces.active_border_color, wksp.opacity),
             )
         } else {
             (
                 scale_alpha(config.workspaces.bg_color, wksp.opacity),
-                scale_alpha(config.workspaces.border_color, wksp.opacity),
+                scale_alpha(style.workspaces.border_color, wksp.opacity),
             )
         };
 
-        if wksp.separator_rect.width() > 0.0 {
-            let sep_color = scale_alpha(config.workspaces.separator_color, wksp.opacity);
+        if wksp.separator_rect.width() > 0.0 && wksp.separator_rect.height() > 0.0 {
+            let sep_color = scale_alpha(style.workspace_separator.color, wksp.opacity);
             draw_rounded_rect(
                 &cr,
                 &wksp.separator_rect,
-                config.workspaces.separator_radius,
+                style.workspace_separator.radius,
                 0.0,
                 sep_color,
                 sep_color,
@@ -261,8 +260,8 @@ pub(super) fn paint(
         draw_rounded_rect(
             &cr,
             &wksp.rect,
-            config.workspaces.border_radius,
-            config.workspaces.border_width,
+            style.workspaces.border_radius,
+            style.workspaces.border_width,
             wk_border_color,
             wk_bg_color,
         );
@@ -270,27 +269,15 @@ pub(super) fn paint(
         for win in &wksp.windows {
             let (win_bg_color, win_border_color) = (
                 scale_alpha(config.windows.bg_color, wksp.opacity),
-                scale_alpha(config.windows.border_color, wksp.opacity),
+                scale_alpha(style.windows.border_color, wksp.opacity),
             );
-
-            if win.separator_rect.width() > 0.0 {
-                let sep_color = scale_alpha(config.windows.separator_color, wksp.opacity);
-                draw_rounded_rect(
-                    &cr,
-                    &win.separator_rect,
-                    config.windows.separator_radius,
-                    0.0,
-                    sep_color,
-                    sep_color,
-                );
-            }
 
             // Window Button paint
             draw_rounded_rect(
                 &cr,
                 &win.rect,
-                config.windows.border_radius as f64,
-                config.windows.border_width as f64,
+                style.windows.border_radius,
+                style.windows.border_width,
                 win_border_color,
                 win_bg_color,
             );
@@ -306,7 +293,7 @@ pub(super) fn paint(
                 draw_rounded_rect(
                     &cr,
                     &win.rect,
-                    config.windows.border_radius,
+                    style.windows.border_radius,
                     0.0,
                     color,
                     color,
@@ -326,9 +313,9 @@ pub(super) fn paint(
         draw_rounded_rect(
             &cr,
             &selection.rect,
-            config.windows.border_radius,
-            config.windows.border_width,
-            color(config.windows.active_border_color),
+            style.windows.border_radius,
+            style.windows.border_width,
+            color(style.windows.active_border_color),
             color(config.windows.active_bg_color),
         );
     }
@@ -359,7 +346,7 @@ pub(super) fn paint(
         if wk_show_titles && wksp.tag_name.is_some() && wksp.tag_rect.width() > 0.0 {
             paint_text(
                 text_cache,
-                TextSlot::Workspace(wksp.id),
+                TextSlot::Workspace(wksp.key()),
                 &cr,
                 wksp.tag_name.as_deref().unwrap(),
                 &wksp.tag_text_rect,
@@ -419,6 +406,19 @@ pub(super) fn paint(
         }
 
         for win in &wksp.windows {
+            // Paint after adjacent window rects and selection so cell seams cannot clip separators.
+            if win.separator_rect.width() > 0.0 && win.separator_rect.height() > 0.0 {
+                let sep_color = scale_alpha(style.window_separator.color, wksp.opacity);
+                draw_rounded_rect(
+                    &cr,
+                    &win.separator_rect,
+                    style.window_separator.radius,
+                    0.0,
+                    sep_color,
+                    sep_color,
+                );
+            }
+
             // If an active placeholder sits directly over this dragged window's slot,
             // let the dashed placeholder represent the slot cleanly.
             let covered_by_placeholder = win.is_dragged
@@ -536,7 +536,7 @@ pub(super) fn paint(
         }
 
         if let Some(placeholder) = wksp.placeholder {
-            draw_dashed_placeholder(&cr, placeholder, wksp.opacity, config);
+            draw_dashed_placeholder(&cr, placeholder, wksp.opacity, config, &style);
         }
 
         if clip_workspace {
@@ -611,10 +611,7 @@ pub(super) fn paint(
     if let Some(active_drag) = drag {
         let ghost = active_drag.ghost_rect();
         let item = &active_drag.item;
-        let radius = config
-            .windows
-            .border_radius
-            .max(config.border_radius.min(6.0));
+        let radius = style.windows.border_radius;
         let bg = Color::rgba(config.color.r(), config.color.g(), config.color.b(), 220);
         let border = scale_alpha(config.workspaces.active_fg_color, 0.85);
         draw_rounded_rect(&cr, &ghost, radius, 1.5, border, bg);
@@ -793,8 +790,8 @@ mod tests {
     fn hover_changes_the_entire_item_background_including_padding() {
         use backend::dock::{DockData, DockWindowData};
         let mut config = DockConfig::default();
-        config.windows.border_width = 0.0;
-        config.windows.border_radius = 0.0;
+        config.windows.border_width = Some(0.0);
+        config.windows.border_radius = Some(0.0);
         let data = DockData {
             windows: vec![DockWindowData {
                 id: 1,
@@ -965,7 +962,7 @@ mod tests {
             false,
             Some(DragLayoutInfo {
                 dragged_window_id: 1,
-                target: Some(DragTarget {
+                target: Some(DragTarget::Workspace {
                     workspace_id: 2,
                     index: 0,
                 }),
@@ -984,7 +981,7 @@ mod tests {
                 ws2_ph.rect.y() + ws2_ph.rect.height() / 2.0,
             ),
             press_layout_size: (base.rect.width(), base.rect.height()),
-            target: Some(DragTarget {
+            target: Some(DragTarget::Workspace {
                 workspace_id: 2,
                 index: 0,
             }),
@@ -1010,6 +1007,104 @@ mod tests {
         surface.status().unwrap();
         let bytes = surface.data().unwrap();
         assert!(bytes.iter().any(|&b| b > 0));
+    }
+
+    #[test]
+    fn resolved_style_inherits_borders_separators_and_flat_corners_in_cairo() {
+        use backend::dock::{DockData, DockWindowData, DockWorkspaceData};
+
+        let mut config = DockConfig {
+            color: Color::rgba(0, 0, 0, 255),
+            border_color: Color::rgba(255, 0, 0, 255),
+            active_border_color: Color::rgba(0, 255, 0, 255),
+            border_width: 2.0,
+            border_radius: 0.0,
+            gap: 12.0,
+            separator_width: 2.0,
+            separator_color: Color::rgba(0, 0, 255, 255),
+            ..Default::default()
+        };
+        config.windows.border_radius = Some(12.0);
+        config.windows.active_bg_color = Color::rgba(0, 0, 0, 255);
+        config.windows.bg_color = Color::rgba(0, 0, 0, 255);
+        config.workspaces.border_radius = Some(12.0);
+
+        let data = DockData {
+            workspaces: [(
+                1,
+                DockWorkspaceData {
+                    id: 1,
+                    idx: 1,
+                    name: None,
+                    output: Some("A".into()),
+                    is_active: true,
+                    is_focused: true,
+                },
+            )]
+            .into(),
+            windows: [1, 2, 3]
+                .into_iter()
+                .map(|id| DockWindowData {
+                    id,
+                    workspace_id: Some(1),
+                    app_id: None,
+                    title: Some("Win".into()),
+                    is_focused: id == 1,
+                    is_floating: false,
+                    is_urgent: false,
+                })
+                .collect(),
+        };
+
+        let mut fonts = FontSystem::new();
+        let layout = DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, false);
+        let mut surface = ImageSurface::create(
+            cairo::Format::ARgb32,
+            layout.rect.width().ceil() as i32,
+            layout.rect.height().ceil() as i32,
+        )
+        .unwrap();
+        paint(
+            &surface,
+            &layout,
+            &DockWidgetSurfaces::default(),
+            None,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            &mut SwashCache::new(),
+            &mut GlyphCache::default(),
+            &mut TextCache::default(),
+        );
+        let stride = surface.stride() as usize;
+        let bytes = surface.data().unwrap();
+        let pixel = |x: usize, y: usize| {
+            let offset = y * stride + x * 4;
+            (bytes[offset + 2], bytes[offset + 1], bytes[offset])
+        };
+
+        // Zero outer radius forces square outer corner painted with dock border_color.
+        assert_eq!(pixel(0, 0), (255, 0, 0));
+
+        // Unfocused window inherits dock border_color at its corner (square in flat mode).
+        let win2 = &layout.workspaces[0].windows[1];
+        assert_eq!(
+            pixel(win2.rect.x() as usize, win2.rect.y() as usize),
+            (255, 0, 0)
+        );
+
+        // Focused window inherits dock active_border_color along its top edge (skipping corner mark).
+        let win1 = &layout.workspaces[0].windows[0];
+        let active_x = (win1.rect.x() + win1.rect.width() / 2.0) as usize;
+        assert_eq!(pixel(active_x, win1.rect.y() as usize), (0, 255, 0));
+
+        // Window separators remain unclipped on both focused and unfocused cell seams.
+        for index in [1, 2] {
+            let sep = layout.workspaces[0].windows[index].separator_rect;
+            let sep_y = (sep.y() + sep.height() / 2.0) as usize;
+            assert_eq!(pixel(sep.x() as usize, sep_y), (0, 0, 255));
+            assert_eq!(pixel((sep.x() + 1.0) as usize, sep_y), (0, 0, 255));
+        }
     }
 
     #[test]
@@ -1088,5 +1183,118 @@ mod tests {
             pixel((e.x() + 8.0) as usize, (e.y() + 8.0) as usize),
             0x0000_ff00
         );
+    }
+
+    #[test]
+    fn drag_paints_virtual_new_workspace_with_header_and_placeholder() {
+        use crate::widgets::dock::drag::{ActiveDrag, DragItem};
+        use crate::widgets::dock::layout::{DragLayoutInfo, DragTarget};
+        use backend::dock::{DockData, DockWindowData, DockWorkspaceData};
+
+        let mut config = DockConfig::default();
+        config.workspaces.show_titles = true;
+        let data = DockData {
+            workspaces: [1, 2]
+                .into_iter()
+                .map(|id| {
+                    (
+                        id,
+                        DockWorkspaceData {
+                            id,
+                            idx: id,
+                            name: None,
+                            output: Some("A".into()),
+                            is_active: id == 1,
+                            is_focused: id == 1,
+                        },
+                    )
+                })
+                .collect(),
+            windows: vec![
+                DockWindowData {
+                    id: 1,
+                    workspace_id: Some(1),
+                    app_id: None,
+                    title: Some("Window 1".into()),
+                    is_focused: true,
+                    is_floating: false,
+                    is_urgent: false,
+                },
+                DockWindowData {
+                    id: 2,
+                    workspace_id: Some(1),
+                    app_id: None,
+                    title: Some("Window 2".into()),
+                    is_focused: false,
+                    is_floating: false,
+                    is_urgent: false,
+                },
+                DockWindowData {
+                    id: 3,
+                    workspace_id: Some(2),
+                    app_id: None,
+                    title: Some("Window 3".into()),
+                    is_focused: false,
+                    is_floating: false,
+                    is_urgent: false,
+                },
+            ],
+        };
+        let mut fonts = FontSystem::new();
+        let base = DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, false);
+        let win = &base.workspaces[0].windows[0];
+        let layout = DockLayout::calculate_with_drag(
+            &data,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            Some(DragLayoutInfo {
+                dragged_window_id: 1,
+                target: Some(DragTarget::NewWorkspace {
+                    before_workspace_id: 2,
+                }),
+            }),
+        );
+        let virt = &layout.workspaces[1];
+        assert_eq!(virt.virtual_before, Some(2));
+        let virt_ph = virt.placeholder.unwrap();
+        let active_drag = ActiveDrag {
+            item: DragItem::from_window(win, Some(1), 0),
+            grab_offset: (10.0, 10.0),
+            raw_pointer: (
+                virt_ph.rect.x() + virt_ph.rect.width() / 2.0,
+                virt_ph.rect.y() + virt_ph.rect.height() / 2.0,
+            ),
+            pointer: (
+                virt_ph.rect.x() + virt_ph.rect.width() / 2.0,
+                virt_ph.rect.y() + virt_ph.rect.height() / 2.0,
+            ),
+            press_layout_size: (base.rect.width(), base.rect.height()),
+            target: Some(DragTarget::NewWorkspace {
+                before_workspace_id: 2,
+            }),
+        };
+        let mut surface = ImageSurface::create(
+            cairo::Format::ARgb32,
+            layout.rect.width().ceil() as i32,
+            layout.rect.height().ceil() as i32,
+        )
+        .unwrap();
+        paint(
+            &surface,
+            &layout,
+            &DockWidgetSurfaces::default(),
+            Some(&active_drag),
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            &mut SwashCache::new(),
+            &mut GlyphCache::default(),
+            &mut TextCache::default(),
+        );
+        surface.status().unwrap();
+        let bytes = surface.data().unwrap();
+        assert!(bytes.iter().any(|&b| b > 0));
     }
 }

@@ -4,12 +4,15 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 pub mod common;
+pub mod session;
 pub mod shared;
 mod util;
 pub mod widgets;
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct Root {
+    #[serde(default)]
+    pub session: session::SessionConfig,
     pub widgets: Vec<WidgetConf>,
 }
 
@@ -19,16 +22,20 @@ impl<S: knus::traits::ErrorSpan> knus::DecodeChildren<S> for Root {
         ctx: &mut knus::decode::Context<S>,
     ) -> Result<Self, knus::errors::DecodeError<S>> {
         let mut widgets = vec![];
+        let mut session = session::SessionConfig::default();
         for n in nodes {
             match n.node_name.as_ref() {
                 "btn" | "slider" | "workspace" | "wrap-box" | "dock" | "app-menu" => {
                     widgets.push(WidgetConf::decode_node(n, ctx)?);
                 }
+                "session" => {
+                    session = session::SessionConfig::decode_node(n, ctx)?;
+                }
                 _ => {}
             }
         }
 
-        Ok(Self { widgets })
+        Ok(Self { session, widgets })
     }
 }
 

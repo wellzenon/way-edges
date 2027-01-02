@@ -1,5 +1,15 @@
 {
   "$schema": "./schema.json",
+  // Layout session persistence (opt-in). See session.md.
+  "session": {
+    "enabled": false,
+    "restore-on-startup": true,
+    "auto-save": false,
+    "save-delay-ms": 800,
+    "restore-timeout-ms": 20000,
+    "launch-missing": true,
+    "include-floating": true,
+  },
   "widgets": [
     {
       "namespace": "widget_base_example",

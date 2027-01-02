@@ -86,6 +86,11 @@ pub fn run_app(show_mouse_key: bool) {
 
     init_backend_runtime_handle();
 
+    let session_config = config::get_config()
+        .map(|config| config.session)
+        .unwrap_or_default();
+    backend::session::start(session_config);
+
     let (sender, r) = calloop::channel::channel();
     start_ipc(sender);
     event_loop

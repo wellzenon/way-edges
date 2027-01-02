@@ -179,6 +179,26 @@ impl DockHandler {
             }
         }
     }
+    pub fn center_window(&self, window_id: u64) {
+        match self {
+            DockHandler::Niri(h) => h.center_window(window_id),
+        }
+    }
+    pub fn focus_workspace_by_offset(&self, delta: i32) {
+        match self {
+            DockHandler::Niri(h) => h.focus_workspace_by_offset(delta),
+        }
+    }
+    pub fn resize_window(&self, window_id: u64, delta: f64, output_width: f64) {
+        match self {
+            DockHandler::Niri(h) => h.resize_window(window_id, delta, output_width),
+        }
+    }
+    pub fn move_window_to_new_workspace(&self, window_id: u64, before_workspace_id: u64) {
+        match self {
+            DockHandler::Niri(h) => h.move_window_to_new_workspace(window_id, before_workspace_id),
+        }
+    }
     /// Returns a reference to the shared icon pixel cache.
     /// The cache is managed by the agnostic `icons` module and shared across
     /// all dock widgets via `Arc`.
