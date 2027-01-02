@@ -460,7 +460,14 @@ where
     impl serde::de::Visitor<'_> for ColorVisitor {
         type Value = Option<Color>;
         fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-            formatter.write_str("A string")
+            formatter.write_str("A string or null")
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(None)
         }
 
         fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
