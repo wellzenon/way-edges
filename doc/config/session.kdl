@@ -1,0 +1,12 @@
+// Layout session persistence (opt-in).
+// The snapshot itself lives in $XDG_STATE_HOME/way-edges/session.jsonc.
+session {
+    enabled true
+    restore-on-startup true
+    auto-save false
+    save-delay-ms 800
+    restore-timeout-ms 20000
+    launch-missing true
+    include-floating true
+    // state-file "~/.local/state/way-edges/session.jsonc"
+}

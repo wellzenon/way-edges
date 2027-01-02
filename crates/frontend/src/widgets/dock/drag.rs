@@ -131,6 +131,10 @@ impl DragState {
         matches!(self.phase, DragPhase::Active(_))
     }
 
+    pub fn is_pending(&self) -> bool {
+        matches!(self.phase, DragPhase::Pending { .. })
+    }
+
     pub fn active(&self) -> Option<&ActiveDrag> {
         match &self.phase {
             DragPhase::Active(active) => Some(active),

@@ -1,7 +1,7 @@
 use backend::tray::item::{MenuItem, RootMenu, Tray};
 use cairo::{Context, ImageSurface};
 
-use config::def::widgets::wrapbox::tray::{HeaderMenuAlign, HeaderMenuStack, TrayConfig};
+use config::def::widgets::boxed::tray::{HeaderMenuAlign, HeaderMenuStack, TrayConfig};
 use util::{binary_search_end, draw::new_surface, Z};
 
 use crate::animation::{AnimationList, ToggleDirection};
@@ -564,8 +564,13 @@ mod tests {
                 ..TrayConfig::default()
             };
             let mut animations = AnimationList::new();
-            let mut state =
-                TrayState::new(Arc::new("tray".into()), &tray, &conf, &mut animations, false);
+            let mut state = TrayState::new(
+                Arc::new("tray".into()),
+                &tray,
+                &conf,
+                &mut animations,
+                false,
+            );
             let _ = state.draw(&tray, &conf, &mut animations);
             assert!(state.on_mouse_event(
                 MouseEvent::Release((5.0, 5.0), BTN_RIGHT),

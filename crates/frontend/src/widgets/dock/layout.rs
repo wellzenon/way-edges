@@ -4,7 +4,7 @@ use backend::dock::icons::IconKey;
 use backend::dock::DockData;
 use cairo::{ImageSurface, Rectangle};
 use config::def::shared::NumMargins;
-use config::def::widgets::dock::{DockConfig, ShowTitles};
+use config::def::widgets::dock::{DockConfig, DockInsets, DockWidgetSection, ShowTitles};
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
 
 #[derive(Debug, Clone, Copy)]
@@ -13,6 +13,17 @@ pub struct MarginsF64 {
     pub right: f64,
     pub top: f64,
     pub bottom: f64,
+}
+
+impl From<&DockInsets> for MarginsF64 {
+    fn from(m: &DockInsets) -> Self {
+        Self {
+            left: m.left,
+            right: m.right,
+            top: m.top,
+            bottom: m.bottom,
+        }
+    }
 }
 
 impl From<&NumMargins> for MarginsF64 {
@@ -142,11 +153,34 @@ pub struct FocusOutline {
     pub opacity: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetSectionKind {
+    Start,
+    End,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DockWidgetSlot {
+    pub section: WidgetSectionKind,
+    pub index: usize,
+    pub rect: Rectangle,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DockWidgetSizes<'a> {
+    pub start: &'a [(f64, f64)],
+    pub end: &'a [(f64, f64)],
+}
+
 #[derive(Debug, Clone)]
 pub struct DockLayout {
     pub rect: Rectangle,
     pub workspaces: Vec<DockWorkspace>,
     pub departing_workspaces: Vec<DockWorkspace>,
+    pub start_widgets: Vec<DockWidgetSlot>,
+    pub end_widgets: Vec<DockWidgetSlot>,
+    pub start_separator_rect: Rectangle,
+    pub end_separator_rect: Rectangle,
     pub is_vertical: bool,
     pub selection: Option<FocusOutline>,
     pub hovered_window: Option<u64>,
@@ -221,10 +255,26 @@ impl DockLayout {
             rect: Rectangle::new(0.0, 0.0, 0.0, 0.0),
             workspaces: Vec::new(),
             departing_workspaces: Vec::new(),
+            start_widgets: Vec::new(),
+            end_widgets: Vec::new(),
+            start_separator_rect: Rectangle::new(0.0, 0.0, 0.0, 0.0),
+            end_separator_rect: Rectangle::new(0.0, 0.0, 0.0, 0.0),
             is_vertical: false,
             selection: None,
             hovered_window: None,
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.workspaces.is_empty()
+            && self
+                .start_widgets
+                .iter()
+                .all(|s| s.rect.width() <= 0.0 || s.rect.height() <= 0.0)
+            && self
+                .end_widgets
+                .iter()
+                .all(|s| s.rect.width() <= 0.0 || s.rect.height() <= 0.0)
     }
 
     #[cfg(test)]
@@ -254,10 +304,33 @@ impl DockLayout {
             fonts,
             vertical,
             drag,
+            DockWidgetSizes::default(),
             &mut WidthCache::default(),
         )
     }
 
+    #[cfg(test)]
+    pub fn calculate_with_widgets(
+        data: &DockData,
+        config: &DockConfig,
+        icons: &HashMap<IconKey, ImageSurface>,
+        fonts: &mut FontSystem,
+        vertical: bool,
+        widget_sizes: DockWidgetSizes<'_>,
+    ) -> Self {
+        Self::calculate_cached(
+            data,
+            config,
+            icons,
+            fonts,
+            vertical,
+            None,
+            widget_sizes,
+            &mut WidthCache::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn calculate_cached(
         dock_data: &DockData,
         config: &DockConfig,
@@ -265,14 +338,18 @@ impl DockLayout {
         font_system: &mut FontSystem,
         is_vertical: bool,
         drag: Option<DragLayoutInfo>,
+        widget_sizes: DockWidgetSizes<'_>,
         widths: &mut WidthCache,
     ) -> Self {
-        let dock_border = config.border_width;
-        let dm: MarginsF64 = (&config.margins).into();
-        let wb = config.workspaces.border_width;
-        let wm: MarginsF64 = (&config.workspaces.margins).into();
-        let win_border = config.windows.border_width;
-        let win_m: MarginsF64 = (&config.windows.margins).into();
+        let style = config.resolved_style();
+        let dock_border = style.dock.border_width;
+        let dm: MarginsF64 = (&style.dock_margins).into();
+        let wb = style.workspaces.border_width;
+        let wm: MarginsF64 = (&style.workspaces.padding).into();
+        let win_border = style.windows.border_width;
+        let win_m: MarginsF64 = (&style.windows.padding).into();
+        let workspace_gap = style.workspace_gap;
+        let window_gap = style.window_gap;
         let icon_size = config.windows.icon_size;
         let icons_enabled = config.windows.show_titles != ShowTitles::Only && icon_size > 0.0;
         let has_title = |window: &backend::dock::DockWindowData| {
@@ -538,14 +615,140 @@ impl DockLayout {
         } else {
             header_height + row_height
         };
-        let cross_size = inner_cross
+        let ws_cross_size = inner_cross
             + wb * 2.0
             + if is_vertical {
                 wm.left + wm.right
             } else {
                 wm.top + wm.bottom
             };
+        let section_cross = |sizes: &[(f64, f64)], section: &DockWidgetSection| -> (bool, f64) {
+            let sm: MarginsF64 = (&section.margins).into();
+            let mut has_visible = false;
+            let mut max_cross = 0.0_f64;
+            for &(w, h) in sizes {
+                if w > 0.0 && h > 0.0 {
+                    has_visible = true;
+                    max_cross = max_cross.max(if is_vertical { w } else { h });
+                }
+            }
+            if !has_visible {
+                return (false, 0.0);
+            }
+            let total = max_cross
+                + if is_vertical {
+                    sm.left + sm.right
+                } else {
+                    sm.top + sm.bottom
+                };
+            (true, total.ceil())
+        };
+        let (has_start_widgets, start_cross) =
+            section_cross(widget_sizes.start, &config.widgets_start);
+        let (has_end_widgets, end_cross) = section_cross(widget_sizes.end, &config.widgets_end);
+        let has_workspaces = !groups.is_empty();
+        let cross_size = if has_workspaces {
+            ws_cross_size.max(start_cross).max(end_cross)
+        } else if has_start_widgets || has_end_widgets {
+            start_cross.max(end_cross)
+        } else {
+            ws_cross_size
+        };
+        let ws_cross_offset = ((cross_size - ws_cross_size) / 2.0).max(0.0).floor();
+        let dock_cross_origin = dock_border + if is_vertical { dm.left } else { dm.top };
         let mut main = dock_border + if is_vertical { dm.top } else { dm.left };
+
+        let layout_widget_section = |main: &mut f64,
+                                     sizes: &[(f64, f64)],
+                                     section: &DockWidgetSection,
+                                     kind: WidgetSectionKind,
+                                     has_visible: bool|
+         -> Vec<DockWidgetSlot> {
+            let mut slots = Vec::with_capacity(sizes.len());
+            if !has_visible {
+                for index in 0..sizes.len() {
+                    slots.push(DockWidgetSlot {
+                        section: kind,
+                        index,
+                        rect: Rectangle::new(0.0, 0.0, 0.0, 0.0),
+                    });
+                }
+                return slots;
+            }
+            let sm: MarginsF64 = (&section.margins).into();
+            let gap = section.gap.max(0.0);
+            let align_fn = section.align.to_func();
+            *main += if is_vertical { sm.top } else { sm.left };
+            let mut placed_visible = false;
+            for (index, &(w, h)) in sizes.iter().enumerate() {
+                if w <= 0.0 || h <= 0.0 {
+                    slots.push(DockWidgetSlot {
+                        section: kind,
+                        index,
+                        rect: Rectangle::new(0.0, 0.0, 0.0, 0.0),
+                    });
+                    continue;
+                }
+                if placed_visible {
+                    *main += gap;
+                }
+                let (cell_pos, cell_size) = if is_vertical {
+                    (
+                        (dock_cross_origin + sm.left, *main),
+                        ((cross_size - sm.left - sm.right).max(w), h),
+                    )
+                } else {
+                    (
+                        (*main, dock_cross_origin + sm.top),
+                        (w, (cross_size - sm.top - sm.bottom).max(h)),
+                    )
+                };
+                let pos = align_fn(cell_pos, cell_size, (w, h));
+                slots.push(DockWidgetSlot {
+                    section: kind,
+                    index,
+                    rect: Rectangle::new(pos.0.floor(), pos.1.floor(), w, h),
+                });
+                *main += if is_vertical { h } else { w };
+                placed_visible = true;
+            }
+            *main += if is_vertical { sm.bottom } else { sm.right };
+            slots
+        };
+
+        let make_section_separator = |main: &mut f64, section: &DockWidgetSection| -> Rectangle {
+            let sep_w = section.separator_width.max(0.0);
+            let gap = section.gap.max(0.0);
+            let sep_gap = if sep_w > 0.0 { gap.max(sep_w) } else { gap };
+            let rect = if sep_w > 0.0 {
+                let sep_margin = section.separator_margin.max(0.0);
+                let sep_pos = *main + (sep_gap - sep_w) / 2.0;
+                let cross_len = (cross_size - sep_margin * 2.0).max(0.0);
+                if is_vertical {
+                    Rectangle::new(dock_cross_origin + sep_margin, sep_pos, cross_len, sep_w)
+                } else {
+                    Rectangle::new(sep_pos, dock_cross_origin + sep_margin, sep_w, cross_len)
+                }
+            } else {
+                Rectangle::new(0.0, 0.0, 0.0, 0.0)
+            };
+            *main += sep_gap;
+            rect
+        };
+
+        let start_widgets = layout_widget_section(
+            &mut main,
+            widget_sizes.start,
+            &config.widgets_start,
+            WidgetSectionKind::Start,
+            has_start_widgets,
+        );
+        let start_separator_rect = if has_start_widgets && (has_workspaces || has_end_widgets) {
+            make_section_separator(&mut main, &config.widgets_start)
+        } else {
+            Rectangle::new(0.0, 0.0, 0.0, 0.0)
+        };
+
         let mut workspaces = Vec::new();
         for (
             index,
@@ -579,32 +782,31 @@ impl DockLayout {
                         0.0
                     }
             };
-            let window_extent =
-                window_extent + config.windows.gap * slot_count.saturating_sub(1) as f64;
+            let window_extent = window_extent + window_gap * slot_count.saturating_sub(1) as f64;
             let inner_width = if is_vertical {
                 inner_cross
             } else {
                 window_extent.max(header_width)
             };
             let group_width = if is_vertical {
-                cross_size
+                ws_cross_size
             } else {
                 inner_width + wb * 2.0 + wm.left + wm.right
             };
             let group_height = if is_vertical {
                 header_height + window_extent + wb * 2.0 + wm.top + wm.bottom
             } else {
-                cross_size
+                ws_cross_size
             };
             let group_x = if is_vertical {
-                dock_border + dm.left
+                dock_border + dm.left + ws_cross_offset
             } else {
                 main
             };
             let group_y = if is_vertical {
                 main
             } else {
-                dock_border + dm.top
+                dock_border + dm.top + ws_cross_offset
             };
             let rect = Rectangle::new(group_x, group_y, group_width.ceil(), group_height.ceil());
             let inner_x = group_x + wb + wm.left;
@@ -652,7 +854,7 @@ impl DockLayout {
                     active_placeholder_width
                 };
                 *cursor += if is_vertical { row_height } else { pw };
-                *cursor += config.windows.gap;
+                *cursor += window_gap;
                 *slot_index += 1;
                 DockPlaceholder {
                     rect: Rectangle::new(px, py, pw, row_height),
@@ -672,12 +874,12 @@ impl DockLayout {
                     window_width(window)
                 };
                 let leading = if slot_index > 0 {
-                    config.windows.gap.max(0.0) / 2.0
+                    window_gap / 2.0
                 } else {
                     0.0
                 };
                 let trailing = if slot_index + 1 < slot_count {
-                    config.windows.gap.max(0.0) / 2.0
+                    window_gap / 2.0
                 } else {
                     0.0
                 };
@@ -707,28 +909,28 @@ impl DockLayout {
                 } else {
                     Rectangle::new(0.0, 0.0, 0.0, 0.0)
                 };
-                let separator = config.windows.separator_width;
-                let separator_margin = config.windows.separator_margin;
-                let separator_rect =
-                    if slot_index > 0 && separator > 0.0 && separator < config.windows.gap {
-                        if is_vertical {
-                            Rectangle::new(
-                                x + separator_margin,
-                                y - (separator + config.windows.gap) / 2.0,
-                                (width - separator_margin * 2.0).max(0.0),
-                                separator,
-                            )
-                        } else {
-                            Rectangle::new(
-                                x - (separator + config.windows.gap) / 2.0,
-                                y + separator_margin,
-                                separator,
-                                (row_height - separator_margin * 2.0).max(0.0),
-                            )
-                        }
+                let separator = style.window_separator.width;
+                let separator_margin = style.window_separator.margin;
+                let separator_rect = if slot_index > 0 && separator > 0.0 && separator < window_gap
+                {
+                    if is_vertical {
+                        Rectangle::new(
+                            x + separator_margin,
+                            y - (separator + window_gap) / 2.0,
+                            (width - separator_margin * 2.0).max(0.0),
+                            separator,
+                        )
                     } else {
-                        Rectangle::new(0.0, 0.0, 0.0, 0.0)
-                    };
+                        Rectangle::new(
+                            x - (separator + window_gap) / 2.0,
+                            y + separator_margin,
+                            separator,
+                            (row_height - separator_margin * 2.0).max(0.0),
+                        )
+                    }
+                } else {
+                    Rectangle::new(0.0, 0.0, 0.0, 0.0)
+                };
                 let key = icon_key(window);
                 laid_out_windows.push(DockWindow {
                     rect: win_rect,
@@ -750,7 +952,7 @@ impl DockLayout {
                         .to_string(),
                 });
                 cursor += if is_vertical { row_height } else { width };
-                cursor += config.windows.gap;
+                cursor += window_gap;
                 slot_index += 1;
             }
             if active_insert_index == Some(windows.len()) {
@@ -764,28 +966,27 @@ impl DockLayout {
                     opacity: 1.0,
                 });
             }
-            let separator = config.workspaces.separator_width;
-            let separator_margin = config.workspaces.separator_margin;
-            let separator_rect =
-                if index > 0 && separator > 0.0 && separator < config.workspaces.gap {
-                    if is_vertical {
-                        Rectangle::new(
-                            group_x + separator_margin,
-                            group_y - (separator + config.workspaces.gap) / 2.0,
-                            (group_width - separator_margin * 2.0).max(0.0),
-                            separator,
-                        )
-                    } else {
-                        Rectangle::new(
-                            group_x - (separator + config.workspaces.gap) / 2.0,
-                            group_y + separator_margin,
-                            separator,
-                            (group_height - separator_margin * 2.0).max(0.0),
-                        )
-                    }
+            let separator = style.workspace_separator.width;
+            let separator_margin = style.workspace_separator.margin;
+            let separator_rect = if index > 0 && separator > 0.0 && separator < workspace_gap {
+                if is_vertical {
+                    Rectangle::new(
+                        group_x + separator_margin,
+                        group_y - (separator + workspace_gap) / 2.0,
+                        (group_width - separator_margin * 2.0).max(0.0),
+                        separator,
+                    )
                 } else {
-                    Rectangle::new(0.0, 0.0, 0.0, 0.0)
-                };
+                    Rectangle::new(
+                        group_x - (separator + workspace_gap) / 2.0,
+                        group_y + separator_margin,
+                        separator,
+                        (group_height - separator_margin * 2.0).max(0.0),
+                    )
+                }
+            } else {
+                Rectangle::new(0.0, 0.0, 0.0, 0.0)
+            };
             workspaces.push(DockWorkspace {
                 id: ws_id,
                 virtual_before,
@@ -807,11 +1008,23 @@ impl DockLayout {
             } else {
                 group_width
             };
-            main += config.workspaces.gap;
+            main += workspace_gap;
         }
         if !workspaces.is_empty() {
-            main -= config.workspaces.gap;
+            main -= workspace_gap;
         }
+        let end_separator_rect = if has_end_widgets && has_workspaces {
+            make_section_separator(&mut main, &config.widgets_end)
+        } else {
+            Rectangle::new(0.0, 0.0, 0.0, 0.0)
+        };
+        let end_widgets = layout_widget_section(
+            &mut main,
+            widget_sizes.end,
+            &config.widgets_end,
+            WidgetSectionKind::End,
+            has_end_widgets,
+        );
         main += dock_border + if is_vertical { dm.bottom } else { dm.right };
         let cross = cross_size
             + dock_border * 2.0
@@ -869,6 +1082,10 @@ impl DockLayout {
             ),
             workspaces,
             departing_workspaces: Vec::new(),
+            start_widgets,
+            end_widgets,
+            start_separator_rect,
+            end_separator_rect,
             is_vertical,
             selection,
             hovered_window: None,
@@ -891,6 +1108,10 @@ impl DockLayout {
         self.rect == other.rect
             && self.selection == other.selection
             && self.is_vertical == other.is_vertical
+            && self.start_widgets == other.start_widgets
+            && self.end_widgets == other.end_widgets
+            && self.start_separator_rect == other.start_separator_rect
+            && self.end_separator_rect == other.end_separator_rect
             && self.departing_workspaces.is_empty()
             && other.departing_workspaces.is_empty()
             && self.workspaces.len() == other.workspaces.len()
@@ -937,6 +1158,31 @@ impl DockLayout {
             window.hover_opacity = if hovered == Some(window.id) { 1.0 } else { 0.0 };
         }
         changed
+    }
+
+    pub fn find_widget_slot(
+        &self,
+        x: f64,
+        y: f64,
+    ) -> Option<(WidgetSectionKind, usize, (f64, f64))> {
+        self.start_widgets
+            .iter()
+            .chain(&self.end_widgets)
+            .find(|slot| {
+                slot.rect.width() > 0.0
+                    && slot.rect.height() > 0.0
+                    && x >= slot.rect.x()
+                    && x < slot.rect.x() + slot.rect.width()
+                    && y >= slot.rect.y()
+                    && y < slot.rect.y() + slot.rect.height()
+            })
+            .map(|slot| {
+                (
+                    slot.section,
+                    slot.index,
+                    (x - slot.rect.x(), y - slot.rect.y()),
+                )
+            })
     }
 
     pub fn find_clicked_item(&self, x: f64, y: f64) -> Option<&DockWindow> {
@@ -1260,6 +1506,10 @@ fn interpolate_placeholder(
 pub(super) struct Transition {
     source_rect: Rectangle,
     source_selection: Option<FocusOutline>,
+    source_start_widgets: Vec<DockWidgetSlot>,
+    source_end_widgets: Vec<DockWidgetSlot>,
+    source_start_separator: Rectangle,
+    source_end_separator: Rectangle,
     workspaces: HashMap<WorkspaceKey, DockWorkspace>,
     appearing_anchors: HashMap<WorkspaceKey, Rectangle>,
     departing_workspaces: Vec<(DockWorkspace, Rectangle)>,
@@ -1344,6 +1594,10 @@ impl Transition {
         Self {
             source_rect: from.rect,
             source_selection: from.selection,
+            source_start_widgets: from.start_widgets,
+            source_end_widgets: from.end_widgets,
+            source_start_separator: from.start_separator_rect,
+            source_end_separator: from.end_separator_rect,
             workspaces,
             appearing_anchors,
             departing_workspaces,
@@ -1357,6 +1611,48 @@ impl Transition {
         let progress = progress.clamp(0.0, 1.0);
         let is_vertical = self.target.is_vertical;
         layout.rect = interpolate_rect(self.source_rect, self.target.rect, progress);
+        layout.start_separator_rect = interpolate_separator(
+            self.source_start_separator,
+            self.target.start_separator_rect,
+            is_vertical,
+            progress,
+        );
+        layout.end_separator_rect = interpolate_separator(
+            self.source_end_separator,
+            self.target.end_separator_rect,
+            is_vertical,
+            progress,
+        );
+        for (slot, (prev, target)) in layout.start_widgets.iter_mut().zip(
+            self.source_start_widgets
+                .iter()
+                .zip(&self.target.start_widgets),
+        ) {
+            slot.rect = if prev.rect.width() > 0.0
+                && prev.rect.height() > 0.0
+                && target.rect.width() > 0.0
+                && target.rect.height() > 0.0
+            {
+                interpolate_rect(prev.rect, target.rect, progress)
+            } else {
+                target.rect
+            };
+        }
+        for (slot, (prev, target)) in layout
+            .end_widgets
+            .iter_mut()
+            .zip(self.source_end_widgets.iter().zip(&self.target.end_widgets))
+        {
+            slot.rect = if prev.rect.width() > 0.0
+                && prev.rect.height() > 0.0
+                && target.rect.width() > 0.0
+                && target.rect.height() > 0.0
+            {
+                interpolate_rect(prev.rect, target.rect, progress)
+            } else {
+                target.rect
+            };
+        }
         for (workspace, target) in layout.workspaces.iter_mut().zip(&self.target.workspaces) {
             let key = workspace.key();
             if let Some(previous) = self.workspaces.get(&key) {
@@ -1604,10 +1900,13 @@ mod tests {
             } else {
                 layout.rect.width()
             };
-            assert_eq!(
-                main_axis,
-                (config.margins.left + config.margins.right) as f64
-            );
+            let style = config.resolved_style();
+            let expected = if vertical {
+                style.dock.border_width * 2.0 + style.dock_margins.top + style.dock_margins.bottom
+            } else {
+                style.dock.border_width * 2.0 + style.dock_margins.left + style.dock_margins.right
+            };
+            assert_eq!(main_axis, expected);
             assert!(layout.rect.width() > 0.0 && layout.rect.height() > 0.0);
             assert!(layout.find_clicked_item(0.0, 0.0).is_none());
         }
@@ -1684,6 +1983,7 @@ mod tests {
             crate::widgets::dock::draw::paint(
                 &surface,
                 &layout,
+                &crate::widgets::dock::draw::DockWidgetSurfaces::default(),
                 None,
                 &config,
                 &HashMap::new(),
@@ -1946,7 +2246,7 @@ mod tests {
         let mut fonts = FontSystem::new();
         for vertical in [false, true] {
             for gap in [0.0, 14.0] {
-                config.windows.gap = gap;
+                config.windows.gap = Some(gap);
                 let mut layout =
                     DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, vertical);
                 let windows = &layout.workspaces[0].windows;
@@ -2303,8 +2603,8 @@ mod tests {
     #[test]
     fn appearing_and_disappearing_separators_stay_anchored_in_place() {
         let mut config = DockConfig::default();
-        config.windows.gap = 12.0;
-        config.windows.separator_width = 2.0;
+        config.windows.gap = Some(12.0);
+        config.windows.separator_width = Some(2.0);
         let data_two = DockData {
             workspaces: [(
                 1,
@@ -2379,6 +2679,279 @@ mod tests {
     }
 
     #[test]
+    fn resolved_style_controls_spacing_padding_and_separators_with_drag_placeholders() {
+        let mut config = DockConfig {
+            border_width: 2.0,
+            padding: 4.0,
+            gap: 10.0,
+            section_gap: 18.0,
+            separator_width: 2.0,
+            ..Default::default()
+        };
+        config.workspaces.padding = Some(6.0);
+        config.windows.separator_margin = Some(3.0);
+
+        let data = DockData {
+            workspaces: [(1, 1), (2, 2)]
+                .into_iter()
+                .map(|(id, idx)| {
+                    (
+                        id,
+                        DockWorkspaceData {
+                            id,
+                            idx,
+                            name: None,
+                            output: Some("A".into()),
+                            is_active: id == 1,
+                            is_focused: id == 1,
+                        },
+                    )
+                })
+                .collect(),
+            windows: [10, 11, 20]
+                .into_iter()
+                .map(|id| DockWindowData {
+                    id,
+                    workspace_id: Some(if id < 20 { 1 } else { 2 }),
+                    app_id: None,
+                    title: Some("Win".into()),
+                    is_focused: id == 10,
+                    is_floating: false,
+                    is_urgent: false,
+                })
+                .collect(),
+        };
+
+        let mut fonts = FontSystem::new();
+        let layout = DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, false);
+        let style = config.resolved_style();
+        let ws1 = &layout.workspaces[0];
+        let ws2 = &layout.workspaces[1];
+        assert_eq!(
+            ws2.rect.x() - (ws1.rect.x() + ws1.rect.width()),
+            style.workspace_gap
+        );
+        assert_eq!(ws2.separator_rect.width(), style.workspace_separator.width);
+        assert_eq!(
+            ws2.separator_rect.y(),
+            ws2.rect.y() + style.workspace_separator.margin
+        );
+        let win_sep = ws1.windows[1].separator_rect;
+        assert_eq!(win_sep.width(), style.window_separator.width);
+        assert_eq!(
+            win_sep.y(),
+            ws1.windows[1].rect.y() + style.window_separator.margin
+        );
+
+        let dragging = DockLayout::calculate_with_drag(
+            &data,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            Some(DragLayoutInfo {
+                dragged_window_id: 10,
+                target: Some(DragTarget::Workspace {
+                    workspace_id: 2,
+                    index: 0,
+                }),
+            }),
+        );
+        let ws2_drag = &dragging.workspaces[1];
+        let ph = ws2_drag.placeholder.unwrap();
+        let first_win = &ws2_drag.windows[0];
+        // Active placeholder reserves `window_gap` before the next window cell (which absorbs half the gap).
+        assert_eq!(
+            first_win.rect.x() + style.window_gap / 2.0 - (ph.rect.x() + ph.rect.width()),
+            style.window_gap
+        );
+    }
+
+    #[test]
+    fn widgets_start_and_end_layout_horizontally_and_vertically_with_separators_and_hit_testing() {
+        use backend::dock::{DockData, DockWindowData};
+
+        let mut config = DockConfig::default();
+        config.widgets_start.gap = 8.0;
+        config.widgets_start.separator_width = 2.0;
+        config.widgets_end.gap = 6.0;
+        config.widgets_end.separator_width = 2.0;
+
+        let data = DockData {
+            windows: vec![DockWindowData {
+                id: 1,
+                workspace_id: Some(1),
+                app_id: None,
+                title: Some("Term".into()),
+                is_focused: true,
+                is_floating: false,
+                is_urgent: false,
+            }],
+            ..DockData::default()
+        };
+
+        let sizes = DockWidgetSizes {
+            start: &[(40.0, 20.0)],
+            end: &[(24.0, 24.0), (30.0, 18.0)],
+        };
+
+        let mut fonts = FontSystem::new();
+        for vertical in [false, true] {
+            let layout = DockLayout::calculate_with_widgets(
+                &data,
+                &config,
+                &HashMap::new(),
+                &mut fonts,
+                vertical,
+                sizes,
+            );
+            assert_eq!(layout.start_widgets.len(), 1);
+            assert_eq!(layout.end_widgets.len(), 2);
+            assert!(layout.start_separator_rect.width() > 0.0);
+            assert!(layout.start_separator_rect.height() > 0.0);
+            assert!(layout.end_separator_rect.width() > 0.0);
+            assert!(layout.end_separator_rect.height() > 0.0);
+
+            let start_rect = layout.start_widgets[0].rect;
+            let ws_rect = layout.workspaces[0].rect;
+            let end0 = layout.end_widgets[0].rect;
+            let end1 = layout.end_widgets[1].rect;
+
+            if vertical {
+                assert!(start_rect.y() + start_rect.height() <= layout.start_separator_rect.y());
+                assert!(layout.start_separator_rect.y() <= ws_rect.y());
+                assert!(ws_rect.y() + ws_rect.height() <= layout.end_separator_rect.y());
+                assert!(layout.end_separator_rect.y() <= end0.y());
+                assert_eq!(end1.y(), end0.y() + end0.height() + config.widgets_end.gap);
+            } else {
+                assert!(start_rect.x() + start_rect.width() <= layout.start_separator_rect.x());
+                assert!(layout.start_separator_rect.x() <= ws_rect.x());
+                assert!(ws_rect.x() + ws_rect.width() <= layout.end_separator_rect.x());
+                assert!(layout.end_separator_rect.x() <= end0.x());
+                assert_eq!(end1.x(), end0.x() + end0.width() + config.widgets_end.gap);
+            }
+
+            // Hit-testing converts dock coordinates into widget-local coordinates.
+            let hit = layout.find_widget_slot(start_rect.x() + 5.0, start_rect.y() + 3.0);
+            assert_eq!(hit, Some((WidgetSectionKind::Start, 0, (5.0, 3.0))));
+            let hit_end = layout.find_widget_slot(end1.x() + 2.0, end1.y() + 4.0);
+            assert_eq!(hit_end, Some((WidgetSectionKind::End, 1, (2.0, 4.0))));
+            // Hitting inside the workspace window does not match a widget slot.
+            let win_rect = layout.workspaces[0].windows[0].rect;
+            assert_eq!(
+                layout.find_widget_slot(win_rect.x() + 2.0, win_rect.y() + 2.0),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn dock_with_only_widgets_and_zero_size_widgets_handles_visibility_cleanly() {
+        use backend::dock::DockData;
+
+        let mut config = DockConfig::default();
+        config.widgets_start.separator_width = 2.0;
+        config.widgets_end.separator_width = 2.0;
+
+        let empty_data = DockData::default();
+        let mut fonts = FontSystem::new();
+
+        // Zero-sized widgets (e.g. an empty Tray) should not reserve separator or section space.
+        let hidden = DockLayout::calculate_with_widgets(
+            &empty_data,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            DockWidgetSizes {
+                start: &[(0.0, 0.0)],
+                end: &[(0.0, 0.0)],
+            },
+        );
+        assert!(hidden.is_empty());
+        assert_eq!(hidden.start_separator_rect.width(), 0.0);
+        assert_eq!(hidden.end_separator_rect.width(), 0.0);
+
+        // Visible widgets without any windows still produce a valid non-empty dock.
+        let visible = DockLayout::calculate_with_widgets(
+            &empty_data,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            DockWidgetSizes {
+                start: &[(50.0, 22.0)],
+                end: &[(0.0, 0.0), (24.0, 24.0)],
+            },
+        );
+        assert!(!visible.is_empty());
+        assert!(visible.rect.width() >= 74.0);
+        assert!(visible.rect.height() >= 24.0);
+        assert!(visible.start_separator_rect.width() > 0.0);
+        assert_eq!(visible.end_widgets[0].rect.width(), 0.0);
+        assert_eq!(visible.end_widgets[1].rect.width(), 24.0);
+    }
+
+    #[test]
+    fn transition_slides_end_widgets_smoothly_when_workspaces_grow() {
+        use backend::dock::{DockData, DockWindowData};
+
+        let config = DockConfig::default();
+        let mut one_win = DockData {
+            windows: vec![DockWindowData {
+                id: 1,
+                workspace_id: Some(1),
+                app_id: None,
+                title: Some("One".into()),
+                is_focused: true,
+                is_floating: false,
+                is_urgent: false,
+            }],
+            ..DockData::default()
+        };
+        let mut two_wins = one_win.clone();
+        two_wins.windows.push(DockWindowData {
+            id: 2,
+            workspace_id: Some(1),
+            app_id: None,
+            title: Some("Two".into()),
+            is_focused: false,
+            is_floating: false,
+            is_urgent: false,
+        });
+        one_win.windows[0].is_focused = true;
+
+        let sizes = DockWidgetSizes {
+            start: &[(30.0, 20.0)],
+            end: &[(40.0, 20.0)],
+        };
+        let mut fonts = FontSystem::new();
+        let from = DockLayout::calculate_with_widgets(
+            &one_win,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            sizes,
+        );
+        let to = DockLayout::calculate_with_widgets(
+            &two_wins,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            sizes,
+        );
+        let mid = DockLayout::interpolate(&from, &to, 0.5);
+
+        let from_x = from.end_widgets[0].rect.x();
+        let mid_x = mid.end_widgets[0].rect.x();
+        let to_x = to.end_widgets[0].rect.x();
+        assert!(to_x > from_x);
+        assert!((mid_x - (from_x + to_x) / 2.0).abs() < 0.01);
+    }
+
+    #[test]
     fn drag_between_workspaces_animates_virtual_new_workspace_before_next_workspace() {
         let mut config = DockConfig::default();
         config.workspaces.show_titles = true;
@@ -2432,7 +3005,7 @@ mod tests {
         let mut fonts = FontSystem::new();
         for vertical in [false, true] {
             for gap in [0.0, 12.0] {
-                config.workspaces.gap = gap;
+                config.workspaces.gap = Some(gap);
                 let on_ws10 = DockLayout::calculate_with_drag(
                     &data,
                     &config,

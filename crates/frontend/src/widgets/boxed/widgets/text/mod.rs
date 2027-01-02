@@ -10,11 +10,11 @@ use config::def::shared::KeyEventMap;
 use draw::TextDrawer;
 use interval_task::runner::Runner;
 
-use config::def::widgets::wrapbox::text::{TextConfig, TextPreset};
+use config::def::widgets::boxed::text::{TextConfig, TextPreset};
 use util::shell::shell_cmd;
 
 use super::super::box_traits::BoxedWidget;
-use crate::widgets::wrapbox::BoxTemporaryCtx;
+use crate::widgets::boxed::BoxTemporaryCtx;
 
 fn time_preset(
     s: Sender<String>,

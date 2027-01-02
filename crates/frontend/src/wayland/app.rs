@@ -79,6 +79,9 @@ impl App {
             IPCCommand::TogglePin(wn) => self.toggle_pin(&wn),
             IPCCommand::Exit => self.exit = true,
             IPCCommand::Reload => self.reload(),
+            IPCCommand::SessionSave => backend::session::save_now(),
+            IPCCommand::SessionClear => backend::session::clear(),
+            IPCCommand::SessionRestore => backend::session::restore_now(),
         };
     }
 
@@ -112,7 +115,11 @@ impl App {
         });
 
         // create new
-        self.widget_map = config::get_config()
+        let config = config::get_config();
+        if let Ok(config) = &config {
+            backend::session::reconfigure(config.session.clone());
+        }
+        self.widget_map = config
             .and_then(|c| WidgetMap::new(c.widgets.clone(), self))
             .unwrap_or_else(|e| {
                 log::error!("Failed to load widgets: {e}");

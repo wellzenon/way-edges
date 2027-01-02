@@ -333,8 +333,12 @@ wrap-box {
     #[test]
     fn test_decode_tray_animation_defaults_and_zero_durations() {
         let kdl_default = r##"wrap-box { edge "bottom"; item "tray"; }"##;
-        let json_default = r##"{"widgets":[{"type":"wrap-box","edge":"bottom","items":[{"type":"tray"}]}]}"##;
-        for root in [parse_kdl(kdl_default).unwrap(), parse_jsonc(json_default).unwrap()] {
+        let json_default =
+            r##"{"widgets":[{"type":"wrap-box","edge":"bottom","items":[{"type":"tray"}]}]}"##;
+        for root in [
+            parse_kdl(kdl_default).unwrap(),
+            parse_jsonc(json_default).unwrap(),
+        ] {
             let WidgetConf::WrapBox(wrap_box) = &root.widgets[0] else {
                 panic!("Expected WrapBox");
             };
@@ -375,7 +379,10 @@ wrap-box {
     }]
 }
 "##;
-        for root in [parse_kdl(kdl_custom).unwrap(), parse_jsonc(json_custom).unwrap()] {
+        for root in [
+            parse_kdl(kdl_custom).unwrap(),
+            parse_jsonc(json_custom).unwrap(),
+        ] {
             let WidgetConf::WrapBox(wrap_box) = &root.widgets[0] else {
                 panic!("Expected WrapBox");
             };
