@@ -15,8 +15,13 @@ use crate::niri::manager::get_manager;
 pub fn register_dock_callback(cb: DockCB) -> DockHandler {
     let manager = get_manager();
     let icon_cache = manager.icon_cache();
+    let output = cb.output.clone();
     let cb_id = manager.register_dock_callback(cb);
-    DockHandler::Niri(NiriDockHandler { cb_id, icon_cache })
+    DockHandler::Niri(NiriDockHandler {
+        cb_id,
+        output,
+        icon_cache,
+    })
 }
 
 /// Unregisters a dock widget callback from the centralized NiriManager.
@@ -34,6 +39,7 @@ pub fn unregister_dock_callback(id: ID) {
 #[derive(Debug)]
 pub struct NiriDockHandler {
     cb_id: ID,
+    output: String,
     pub icon_cache: Arc<RwLock<HashMap<IconKey, IconStatus>>>,
 }
 
@@ -59,5 +65,17 @@ impl NiriDockHandler {
     pub fn move_window_to_workspace(&self, window_id: u64, workspace_id: u64, target_index: usize) {
         let manager = get_manager();
         manager.move_window_to_workspace_position(window_id, workspace_id, target_index);
+    }
+
+    pub fn center_window(&self, window_id: u64) {
+        get_manager().center_window(window_id);
+    }
+
+    pub fn focus_workspace_by_offset(&self, delta: i32) {
+        get_manager().focus_workspace_by_offset(&self.output, delta);
+    }
+
+    pub fn resize_window(&self, window_id: u64, delta: f64, output_width: f64) {
+        get_manager().resize_window(window_id, delta, output_width);
     }
 }
