@@ -1,5 +1,5 @@
 use config::def::widgets::workspace::NiriConf;
-use niri_ipc::{Action, Window, Workspace};
+use niri_ipc::{Window, Workspace};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once, OnceLock, RwLock};
@@ -384,7 +384,8 @@ impl NiriManager {
             let cache = self.cache.read().unwrap();
             let current_ws = cache.windows.get(&window_id).and_then(|w| w.workspace_id);
             let workspace_changed = current_ws != Some(workspace_id);
-            let col_index = compute_target_column_index(&cache, window_id, workspace_id, target_index);
+            let col_index =
+                compute_target_column_index(&cache, window_id, workspace_id, target_index);
             (workspace_changed, col_index)
         };
 
@@ -414,6 +415,75 @@ impl NiriManager {
                         niri_ipc::Action::MoveColumnToIndex { index },
                     ))
                     .await;
+            }
+        });
+    }
+
+    /// Moves `window_id` into a newly positioned workspace immediately before `before_workspace_id`
+    /// on the same output, using the output's trailing unnamed empty workspace and
+    /// `MoveWorkspaceToIndex`.
+    pub fn move_window_to_new_workspace(&self, window_id: u64, before_workspace_id: u64) {
+        let plan = {
+            let Ok(cache) = self.cache.read() else {
+                log::error!("Failed to read Niri cache while moving window to new workspace");
+                return;
+            };
+            compute_new_workspace_move_plan(&cache, window_id, before_workspace_id)
+        };
+        let Some(plan) = plan else {
+            log::warn!(
+                "Could not compute new workspace move plan for window {window_id} before workspace {before_workspace_id}"
+            );
+            return;
+        };
+
+        get_backend_runtime_handle().spawn(async move {
+            let Ok(mut conn) = Connection::make_connection().await else {
+                log::warn!("Failed to connect to Niri IPC for new workspace move");
+                return;
+            };
+            if let Err(err) = conn
+                .push_request(niri_ipc::Request::Action(niri_ipc::Action::FocusWindow {
+                    id: window_id,
+                }))
+                .await
+            {
+                log::warn!("Failed to focus window {window_id}: {err}");
+                return;
+            }
+            if let Err(err) = conn
+                .push_request(niri_ipc::Request::Action(
+                    niri_ipc::Action::MoveWindowToWorkspace {
+                        window_id: Some(window_id),
+                        reference: niri_ipc::WorkspaceReferenceArg::Id(plan.empty_workspace_id),
+                        focus: true,
+                    },
+                ))
+                .await
+            {
+                log::warn!(
+                    "Failed to move window {window_id} to empty workspace {}: {err}",
+                    plan.empty_workspace_id
+                );
+                return;
+            }
+            if let Some(index) = plan.target_index {
+                if let Err(err) = conn
+                    .push_request(niri_ipc::Request::Action(
+                        niri_ipc::Action::MoveWorkspaceToIndex {
+                            index,
+                            reference: Some(niri_ipc::WorkspaceReferenceArg::Id(
+                                plan.empty_workspace_id,
+                            )),
+                        },
+                    ))
+                    .await
+                {
+                    log::warn!(
+                        "Failed to move workspace {} to index {index}: {err}",
+                        plan.empty_workspace_id
+                    );
+                }
             }
         });
     }
@@ -454,6 +524,76 @@ fn compute_target_column_index(
         }
     }
     Some(distinct_cols.len() + 1)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NewWorkspaceMovePlan {
+    empty_workspace_id: u64,
+    target_index: Option<usize>,
+}
+
+fn compute_new_workspace_move_plan(
+    cache: &DataCache,
+    window_id: u64,
+    before_workspace_id: u64,
+) -> Option<NewWorkspaceMovePlan> {
+    let target_ws = cache.workspaces.get(&before_workspace_id)?;
+    let output = target_ws.output.as_deref();
+    let origin_ws_id = cache.windows.get(&window_id)?.workspace_id;
+
+    let mut output_workspaces: Vec<&Workspace> = cache
+        .workspaces
+        .values()
+        .filter(|ws| ws.output.as_deref() == output)
+        .collect();
+    output_workspaces.sort_by_key(|ws| (ws.idx, ws.id));
+
+    let empty_ws = output_workspaces.iter().rev().copied().find(|ws| {
+        ws.name.as_deref().is_none_or(str::is_empty)
+            && !cache
+                .windows
+                .values()
+                .any(|w| w.workspace_id == Some(ws.id))
+    })?;
+
+    let origin_ws = origin_ws_id.and_then(|id| cache.workspaces.get(&id));
+    let origin_will_disappear = origin_ws.is_some_and(|ws| {
+        ws.output.as_deref() == output
+            && ws.id != empty_ws.id
+            && ws.name.as_deref().is_none_or(str::is_empty)
+            && !cache
+                .windows
+                .values()
+                .any(|w| w.workspace_id == Some(ws.id) && w.id != window_id)
+    });
+
+    let before_pos = output_workspaces
+        .iter()
+        .position(|ws| ws.id == before_workspace_id)?;
+    let empty_pos = output_workspaces
+        .iter()
+        .position(|ws| ws.id == empty_ws.id)?;
+    let origin_pos =
+        origin_ws_id.and_then(|id| output_workspaces.iter().position(|ws| ws.id == id));
+
+    let before_pos_after = if origin_will_disappear && origin_pos.is_some_and(|p| p < before_pos) {
+        before_pos - 1
+    } else {
+        before_pos
+    };
+    let empty_pos_after = if origin_will_disappear && origin_pos.is_some_and(|p| p < empty_pos) {
+        empty_pos - 1
+    } else {
+        empty_pos
+    };
+
+    let desired_index = before_pos_after + 1;
+    let target_index = (desired_index != empty_pos_after + 1).then_some(desired_index);
+
+    Some(NewWorkspaceMovePlan {
+        empty_workspace_id: empty_ws.id,
+        target_index,
+    })
 }
 
 // ==========================================
@@ -1266,5 +1406,68 @@ mod tests {
         manager.set_session_active(false);
         assert!(!manager.wants_windows());
         assert!(manager.cache.read().unwrap().windows.is_empty());
+    }
+
+    #[test]
+    fn new_workspace_move_plan_handles_occupied_and_vanishing_origin_workspaces() {
+        let mut cache = DataCache::default();
+        for (id, idx) in [(10, 1), (20, 2), (30, 3), (40, 4)] {
+            cache
+                .workspaces
+                .insert(id, workspace(id, idx, "A", id == 10));
+        }
+        // WS 10 has 2 windows, WS 20 has 1, WS 30 has 1, WS 40 is trailing empty.
+        cache.windows.insert(1, window(1, 10, true));
+        cache.windows.insert(2, window(2, 10, false));
+        cache.windows.insert(3, window(3, 20, false));
+        cache.windows.insert(4, window(4, 30, false));
+
+        // Moving window 1 from occupied WS 10 before WS 20 -> index 2.
+        assert_eq!(
+            compute_new_workspace_move_plan(&cache, 1, 20),
+            Some(NewWorkspaceMovePlan {
+                empty_workspace_id: 40,
+                target_index: Some(2),
+            })
+        );
+        // Moving window 1 before WS 10 -> index 1.
+        assert_eq!(
+            compute_new_workspace_move_plan(&cache, 1, 10),
+            Some(NewWorkspaceMovePlan {
+                empty_workspace_id: 40,
+                target_index: Some(1),
+            })
+        );
+
+        // Make WS 10 a solo unnamed workspace: moving window 1 before WS 30 causes WS 10 to
+        // disappear, so WS 30 shifts from index 3 to index 2.
+        cache.windows.remove(&2);
+        assert_eq!(
+            compute_new_workspace_move_plan(&cache, 1, 30),
+            Some(NewWorkspaceMovePlan {
+                empty_workspace_id: 40,
+                target_index: Some(2),
+            })
+        );
+
+        // Naming WS 10 prevents Niri from removing it, so WS 30 stays at index 3.
+        cache.workspaces.get_mut(&10).unwrap().name = Some("code".into());
+        assert_eq!(
+            compute_new_workspace_move_plan(&cache, 1, 30),
+            Some(NewWorkspaceMovePlan {
+                empty_workspace_id: 40,
+                target_index: Some(3),
+            })
+        );
+
+        // Moving solo window 4 from unnamed WS 30 backward before WS 20: WS 30 disappears
+        // after WS 20, so WS 20 remains at index 2.
+        assert_eq!(
+            compute_new_workspace_move_plan(&cache, 4, 20),
+            Some(NewWorkspaceMovePlan {
+                empty_workspace_id: 40,
+                target_index: Some(2),
+            })
+        );
     }
 }

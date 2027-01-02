@@ -93,11 +93,7 @@ pub(super) struct MotionOutcome {
 pub(super) enum ReleaseOutcome {
     None,
     Click(u64),
-    Drop {
-        window_id: u64,
-        target_workspace: u64,
-        target_index: usize,
-    },
+    Drop { window_id: u64, target: DragTarget },
     Cancel,
 }
 
@@ -196,10 +192,12 @@ impl DragState {
                     raw_pos.0 + (layout_size.0 - press_layout_size.0) * anchor_shift.0,
                     raw_pos.1 + (layout_size.1 - press_layout_size.1) * anchor_shift.1,
                 );
-                let target = item.origin_workspace_id.map(|workspace_id| DragTarget {
-                    workspace_id,
-                    index: item.origin_index,
-                });
+                let target = item
+                    .origin_workspace_id
+                    .map(|workspace_id| DragTarget::Workspace {
+                        workspace_id,
+                        index: item.origin_index,
+                    });
                 let active = ActiveDrag {
                     item: item.clone(),
                     grab_offset: *grab_offset,
@@ -215,7 +213,7 @@ impl DragState {
                 }
             }
             DragPhase::Active(active) => {
-                let prev_pointer = active.pointer;
+                let prev_raw_pointer = active.raw_pointer;
                 active.raw_pointer = raw_pos;
                 let pos = (
                     raw_pos.0 + (layout_size.0 - active.press_layout_size.0) * anchor_shift.0,
@@ -227,16 +225,16 @@ impl DragState {
                 if candidate != active.target {
                     let allow_switch = match (active.target, candidate) {
                         (Some(cur), Some(next))
-                            if is_transitioning && cur.workspace_id != next.workspace_id =>
+                            if is_transitioning && cur.workspace_key() != next.workspace_key() =>
                         {
-                            let current_center = layout.workspace_main_center(cur.workspace_id);
-                            let next_center = layout.workspace_main_center(next.workspace_id);
+                            let current_center = layout.target_main_center(cur);
+                            let next_center = layout.target_main_center(next);
                             match (current_center, next_center) {
                                 (Some(cur_c), Some(next_c)) => {
                                     let delta = if layout.is_vertical {
-                                        pos.1 - prev_pointer.1
+                                        raw_pos.1 - prev_raw_pointer.1
                                     } else {
-                                        pos.0 - prev_pointer.0
+                                        raw_pos.0 - prev_raw_pointer.0
                                     };
                                     (next_c - cur_c) * delta > 0.0
                                 }
@@ -259,32 +257,44 @@ impl DragState {
         }
     }
 
-    pub fn release(&mut self, raw_pos: (f64, f64), layout: &DockLayout) -> ReleaseOutcome {
+    pub fn release(
+        &mut self,
+        raw_pos: (f64, f64),
+        layout: &DockLayout,
+        is_transitioning: bool,
+    ) -> ReleaseOutcome {
         let layout_size = (layout.rect.width(), layout.rect.height());
         let anchor_shift = self.anchor_shift;
         match std::mem::take(&mut self.phase) {
             DragPhase::Idle => ReleaseOutcome::None,
             DragPhase::Pending { item, .. } => ReleaseOutcome::Click(item.window_id),
             DragPhase::Active(mut active) => {
+                let pointer_unchanged = raw_pos == active.raw_pointer;
                 let pos = (
                     raw_pos.0 + (layout_size.0 - active.press_layout_size.0) * anchor_shift.0,
                     raw_pos.1 + (layout_size.1 - active.press_layout_size.1) * anchor_shift.1,
                 );
                 active.raw_pointer = raw_pos;
                 active.pointer = pos;
-                let target = layout.find_drop_target(pos.0, pos.1).or(active.target);
+                let target = if is_transitioning && pointer_unchanged {
+                    active.target
+                } else {
+                    layout.find_drop_target(pos.0, pos.1).or(active.target)
+                };
                 match target {
-                    Some(t)
-                        if Some(t.workspace_id) != active.item.origin_workspace_id
-                            || t.index != active.item.origin_index =>
+                    Some(DragTarget::Workspace {
+                        workspace_id,
+                        index,
+                    }) if Some(workspace_id) == active.item.origin_workspace_id
+                        && index == active.item.origin_index =>
                     {
-                        ReleaseOutcome::Drop {
-                            window_id: active.item.window_id,
-                            target_workspace: t.workspace_id,
-                            target_index: t.index,
-                        }
+                        ReleaseOutcome::Cancel
                     }
-                    _ => ReleaseOutcome::Cancel,
+                    Some(target) => ReleaseOutcome::Drop {
+                        window_id: active.item.window_id,
+                        target,
+                    },
+                    None => ReleaseOutcome::Cancel,
                 }
             }
         }
@@ -319,7 +329,9 @@ impl DragState {
                     return true;
                 }
                 if let Some(target) = active.target {
-                    if !workspaces.is_empty() && !workspaces.contains_key(&target.workspace_id) {
+                    if !workspaces.is_empty()
+                        && !workspaces.contains_key(&target.anchor_workspace_id())
+                    {
                         active.target = None;
                         return true;
                     }
@@ -400,7 +412,7 @@ mod tests {
             MotionOutcome::default()
         );
         assert_eq!(
-            drag.release((start.0 + 2.0, start.1 + 2.0), &layout),
+            drag.release((start.0 + 2.0, start.1 + 2.0), &layout, false),
             ReleaseOutcome::Click(10)
         );
 
@@ -449,17 +461,19 @@ mod tests {
         assert!(outcome.layout_dirty);
         assert_eq!(
             drag.layout_info().unwrap().target,
-            Some(DragTarget {
+            Some(DragTarget::Workspace {
                 workspace_id: 2,
                 index: 0,
             })
         );
         assert_eq!(
-            drag.release(ws2_center, &drag_layout),
+            drag.release(ws2_center, &drag_layout, false),
             ReleaseOutcome::Drop {
                 window_id: 10,
-                target_workspace: 2,
-                target_index: 0,
+                target: DragTarget::Workspace {
+                    workspace_id: 2,
+                    index: 0,
+                },
             }
         );
         assert!(!drag.is_active());
@@ -467,7 +481,10 @@ mod tests {
         // Dropping back at the original (workspace, index) cancels.
         drag.press(win, Some(1), 0, start, base_size);
         drag.motion((start.0 + 20.0, start.1), &base, false);
-        assert_eq!(drag.release(start, &drag_layout), ReleaseOutcome::Cancel);
+        assert_eq!(
+            drag.release(start, &drag_layout, false),
+            ReleaseOutcome::Cancel
+        );
     }
 
     #[test]
@@ -520,11 +537,13 @@ mod tests {
         );
         drag.motion(after_11, &drag_layout, false);
         assert_eq!(
-            drag.release(after_11, &drag_layout),
+            drag.release(after_11, &drag_layout, false),
             ReleaseOutcome::Drop {
                 window_id: 10,
-                target_workspace: 1,
-                target_index: 1,
+                target: DragTarget::Workspace {
+                    workspace_id: 1,
+                    index: 1,
+                },
             }
         );
     }
@@ -587,5 +606,278 @@ mod tests {
         drag.sync_layout_size((expanded.rect.width(), expanded.rect.height()));
         let active = drag.active().unwrap();
         assert!((active.pointer.1 - (press_pos.1 + 10.0 + dh)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn dragging_between_occupied_workspaces_opens_new_workspace_before_entering_next() {
+        let mut data = sample_data();
+        data.windows = vec![
+            DockWindowData {
+                id: 10,
+                workspace_id: Some(1),
+                app_id: None,
+                title: Some("Terminal".into()),
+                is_focused: true,
+                is_floating: false,
+                is_urgent: false,
+            },
+            DockWindowData {
+                id: 11,
+                workspace_id: Some(1),
+                app_id: None,
+                title: Some("Editor".into()),
+                is_focused: false,
+                is_floating: false,
+                is_urgent: false,
+            },
+            DockWindowData {
+                id: 20,
+                workspace_id: Some(2),
+                app_id: None,
+                title: Some("Browser".into()),
+                is_focused: false,
+                is_floating: false,
+                is_urgent: false,
+            },
+        ];
+        let config = DockConfig::default();
+        let mut fonts = FontSystem::new();
+        let base = DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, false);
+        let win = &base.workspaces[0].windows[0];
+        let start = (
+            win.rect.x() + win.rect.width() / 2.0,
+            win.rect.y() + win.rect.height() / 2.0,
+        );
+        let base_size = (base.rect.width(), base.rect.height());
+
+        let mut drag = DragState::default();
+        drag.press(win, Some(1), 0, start, base_size);
+        drag.motion((start.0 + DRAG_THRESHOLD + 2.0, start.1), &base, false);
+
+        let initial_drag_layout = DockLayout::calculate_with_drag(
+            &data,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            drag.layout_info(),
+        );
+        let ws1 = &initial_drag_layout.workspaces[0];
+        let ws2 = &initial_drag_layout.workspaces[1];
+        let gap_mid = (
+            (ws1.rect.x() + ws1.rect.width() + ws2.rect.x()) / 2.0,
+            ws1.rect.y() + ws1.rect.height() / 2.0,
+        );
+
+        // Step 1: crossing into the boundary between WS 1 and WS 2 opens NewWorkspace(before: 2).
+        let outcome = drag.motion(gap_mid, &initial_drag_layout, false);
+        assert!(outcome.layout_dirty);
+        assert_eq!(
+            drag.layout_info().unwrap().target,
+            Some(DragTarget::NewWorkspace {
+                before_workspace_id: 2
+            })
+        );
+
+        let with_new_ws = DockLayout::calculate_with_drag(
+            &data,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            drag.layout_info(),
+        );
+        assert_eq!(with_new_ws.workspaces[1].virtual_before, Some(2));
+        let ws2_shifted = &with_new_ws.workspaces[2];
+        let ws2_center = (
+            ws2_shifted.rect.x() + ws2_shifted.rect.width() / 2.0,
+            ws2_shifted.rect.y() + ws2_shifted.rect.height() / 2.0,
+        );
+
+        // Step 2: continuing into WS 2 switches target to WS 2.
+        let outcome = drag.motion(ws2_center, &with_new_ws, false);
+        assert!(outcome.layout_dirty);
+        assert_eq!(
+            drag.layout_info().unwrap().target,
+            Some(DragTarget::Workspace {
+                workspace_id: 2,
+                index: 0,
+            })
+        );
+
+        // Dropping while hovering the virtual workspace emits Drop { target: NewWorkspace { before_workspace_id: 2 } }.
+        let virt = &with_new_ws.workspaces[1];
+        let virt_center = (
+            virt.rect.x() + virt.rect.width() / 2.0,
+            virt.rect.y() + virt.rect.height() / 2.0,
+        );
+        drag.motion(virt_center, &with_new_ws, false);
+        assert_eq!(
+            drag.release(virt_center, &with_new_ws, false),
+            ReleaseOutcome::Drop {
+                window_id: 10,
+                target: DragTarget::NewWorkspace {
+                    before_workspace_id: 2,
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn reconciling_removed_anchor_workspace_clears_new_workspace_target() {
+        let mut data = sample_data();
+        data.windows.push(DockWindowData {
+            id: 11,
+            workspace_id: Some(1),
+            app_id: None,
+            title: Some("Editor".into()),
+            is_focused: false,
+            is_floating: false,
+            is_urgent: false,
+        });
+        data.windows.push(DockWindowData {
+            id: 20,
+            workspace_id: Some(2),
+            app_id: None,
+            title: Some("Docs".into()),
+            is_focused: false,
+            is_floating: false,
+            is_urgent: false,
+        });
+        let config = DockConfig::default();
+        let mut fonts = FontSystem::new();
+        let base = DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, false);
+        let win = &base.workspaces[0].windows[0];
+        let start = (
+            win.rect.x() + win.rect.width() / 2.0,
+            win.rect.y() + win.rect.height() / 2.0,
+        );
+        let mut drag = DragState::default();
+        drag.press(
+            win,
+            Some(1),
+            0,
+            start,
+            (base.rect.width(), base.rect.height()),
+        );
+        drag.motion((start.0 + DRAG_THRESHOLD + 2.0, start.1), &base, false);
+        let drag_layout = DockLayout::calculate_with_drag(
+            &data,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            drag.layout_info(),
+        );
+        let ws1 = &drag_layout.workspaces[0];
+        let ws2 = &drag_layout.workspaces[1];
+        let gap_mid = (
+            (ws1.rect.x() + ws1.rect.width() + ws2.rect.x()) / 2.0,
+            ws1.rect.y() + ws1.rect.height() / 2.0,
+        );
+        drag.motion(gap_mid, &drag_layout, false);
+        assert_eq!(
+            drag.layout_info().unwrap().target,
+            Some(DragTarget::NewWorkspace {
+                before_workspace_id: 2,
+            })
+        );
+
+        data.workspaces.remove(&2);
+        assert!(drag.reconcile(&data.windows, &data.workspaces));
+        assert_eq!(drag.layout_info().unwrap().target, None);
+    }
+
+    #[test]
+    fn leading_edge_opens_new_workspace_before_first_and_transition_blocks_ping_pong() {
+        let mut data = sample_data();
+        data.windows = vec![
+            DockWindowData {
+                id: 10,
+                workspace_id: Some(1),
+                app_id: None,
+                title: Some("Terminal".into()),
+                is_focused: true,
+                is_floating: false,
+                is_urgent: false,
+            },
+            DockWindowData {
+                id: 11,
+                workspace_id: Some(1),
+                app_id: None,
+                title: Some("Editor".into()),
+                is_focused: false,
+                is_floating: false,
+                is_urgent: false,
+            },
+            DockWindowData {
+                id: 20,
+                workspace_id: Some(2),
+                app_id: None,
+                title: Some("Browser".into()),
+                is_focused: false,
+                is_floating: false,
+                is_urgent: false,
+            },
+        ];
+        let config = DockConfig::default();
+        let mut fonts = FontSystem::new();
+        let base = DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, false);
+        let win = &base.workspaces[0].windows[0];
+        let start = (
+            win.rect.x() + win.rect.width() / 2.0,
+            win.rect.y() + win.rect.height() / 2.0,
+        );
+        let base_size = (base.rect.width(), base.rect.height());
+
+        // Right-anchored dock (anchor_shift.0 == 1.0).
+        let mut drag = DragState::with_anchor_shift((1.0, 0.5));
+        drag.press(win, Some(1), 0, start, base_size);
+        drag.motion((start.0 - DRAG_THRESHOLD - 2.0, start.1), &base, false);
+
+        let drag_layout = DockLayout::calculate_with_drag(
+            &data,
+            &config,
+            &HashMap::new(),
+            &mut fonts,
+            false,
+            drag.layout_info(),
+        );
+        let dw = drag_layout.rect.width() - base_size.0;
+        let ws1 = &drag_layout.workspaces[0];
+        // Move into the leading edge before WS 1 (accounting for right-anchor coordinate shift).
+        let leading_raw = (
+            ws1.rect.x() + 1.0 - dw,
+            ws1.rect.y() + ws1.rect.height() / 2.0,
+        );
+        let outcome = drag.motion(leading_raw, &drag_layout, false);
+        assert!(outcome.layout_dirty);
+        assert_eq!(
+            drag.layout_info().unwrap().target,
+            Some(DragTarget::NewWorkspace {
+                before_workspace_id: 1,
+            })
+        );
+
+        // During transition, tiny perpendicular motion (delta_x == 0) must not bounce away from NewWorkspace(1).
+        let steady = drag.motion((leading_raw.0, leading_raw.1 + 1.0), &drag_layout, true);
+        assert!(!steady.layout_dirty);
+        assert_eq!(
+            drag.layout_info().unwrap().target,
+            Some(DragTarget::NewWorkspace {
+                before_workspace_id: 1,
+            })
+        );
+
+        // Releasing mid-transition at the same raw pointer preserves the active NewWorkspace target.
+        assert_eq!(
+            drag.release((leading_raw.0, leading_raw.1 + 1.0), &drag_layout, true),
+            ReleaseOutcome::Drop {
+                window_id: 10,
+                target: DragTarget::NewWorkspace {
+                    before_workspace_id: 1,
+                },
+            }
+        );
     }
 }

@@ -78,4 +78,9 @@ impl NiriDockHandler {
     pub fn resize_window(&self, window_id: u64, delta: f64, output_width: f64) {
         get_manager().resize_window(window_id, delta, output_width);
     }
+
+    pub fn move_window_to_new_workspace(&self, window_id: u64, before_workspace_id: u64) {
+        let manager = get_manager();
+        manager.move_window_to_new_workspace(window_id, before_workspace_id);
+    }
 }
