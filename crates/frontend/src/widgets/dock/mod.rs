@@ -8,9 +8,10 @@ use crate::animation::ToggleAnimationRc;
 use crate::mouse_state::{MouseEvent, MouseStateData};
 use crate::wayland::app::WidgetBuilder;
 use crate::widgets::boxed::{init_boxed_widget, BoxedWidgetCtxRc, BoxedWidgetRouter};
+use crate::widgets::render::{bgra_to_surface, with_render_context, FrameBuffers, GlyphCache};
 use backend::dock::icons::{IconKey, IconStatus};
 use backend::dock::{DockCB, DockData, DockHandler};
-use cairo::{Format, ImageSurface};
+use cairo::ImageSurface;
 use config::def::widgets::dock::{DockConfig, ScrollAction, ShowTitles};
 use cosmic_text::{FontSystem, SwashCache};
 use smithay_client_toolkit::output::OutputInfo;
@@ -22,33 +23,6 @@ use std::time::{Duration, Instant};
 
 use super::WidgetContext;
 use layout::{DockLayout, DockWidgetSizes, Transition, WidgetSectionKind, WidthCache};
-
-// All Docks on the Wayland event loop share one font database.
-thread_local! {
-    static FONTS: RefCell<FontSystem> = RefCell::new(FontSystem::new());
-}
-
-#[derive(Debug, Default)]
-struct FrameBuffers([Option<ImageSurface>; 2]);
-
-impl FrameBuffers {
-    fn next(&mut self, width: i32, height: i32) -> ImageSurface {
-        // The previous frame is still owned by the widget buffer during redraw.
-        self.0.swap(0, 1);
-        if let Some(surface) = &mut self.0[0] {
-            if surface.width() == width && surface.height() == height {
-                // Cairo grants mutable data only when no external reader holds this frame.
-                if surface.data().map(|mut data| data.fill(0)).is_ok() {
-                    return surface.clone();
-                }
-            }
-        }
-        let surface = ImageSurface::create(Format::ARgb32, width, height)
-            .expect("Failed to allocate dock surface");
-        self.0[0] = Some(surface.clone());
-        surface
-    }
-}
 
 #[derive(Debug, Default)]
 struct DockState {
@@ -120,9 +94,7 @@ pub struct DockCtx {
     hover_transition: ToggleAnimationRc,
     hover: hover::HoverState,
     drag: drag::DragState,
-    pub swash_cache: SwashCache,
     pub icon_surface_cache: HashMap<IconKey, ImageSurface>,
-    glyph_cache: draw::GlyphCache,
     dock_data: Rc<RefCell<DockState>>,
     pub handler: DockHandler,
     pub is_vertical: bool,
@@ -201,12 +173,12 @@ impl DockCtx {
         let config = &self.config.windows;
 
         for app_id in active {
-            let key = IconKey {
-                app_id: app_id.to_owned(),
-                theme: config.icon_theme.clone(),
-                size: config.icon_size as u32,
-                fallback: config.icon_fallback.clone(),
-            };
+            let key = IconKey::app_id(
+                app_id.to_owned(),
+                config.icon_size as u32,
+                config.icon_theme.clone(),
+                config.icon_fallback.clone(),
+            );
 
             if self.icon_surface_cache.contains_key(&key) {
                 continue;
@@ -219,18 +191,7 @@ impl DockCtx {
                 ..
             }) = backend_cache.get(&key)
             {
-                if let Ok(mut surface) = ImageSurface::create(Format::ARgb32, *width, *height) {
-                    let stride = surface.stride() as usize;
-                    if let Ok(mut data) = surface.data() {
-                        let w_bytes = (*width * 4) as usize;
-                        for (dest_row, src_row) in data
-                            .chunks_exact_mut(stride)
-                            .zip(pixels.chunks_exact(w_bytes))
-                        {
-                            dest_row[..w_bytes].copy_from_slice(src_row);
-                        }
-                    }
-                    surface.mark_dirty();
+                if let Some(surface) = bgra_to_surface(pixels, *width, *height) {
                     resized |=
                         *width as f64 != config.icon_size || *height as f64 != config.icon_size;
                     self.icon_surface_cache.insert(key, surface);
@@ -323,7 +284,9 @@ impl DockCtx {
         }
     }
 
-    fn render(&mut self, fonts: &mut FontSystem) -> ImageSurface {
+    fn draw_child_widgets(&self) -> (Vec<ImageSurface>, Vec<ImageSurface>) {
+        // Child boxed widgets (`button`, `text`, `ring`, `tray`) acquire the shared
+        // `FontSystem` / render context themselves, so draw them before locking it.
         let start_surfaces: Vec<ImageSurface> = self
             .start_widgets
             .iter()
@@ -334,6 +297,17 @@ impl DockCtx {
             .iter()
             .map(|w| w.borrow_mut().draw())
             .collect();
+        (start_surfaces, end_surfaces)
+    }
+
+    fn render(
+        &mut self,
+        start_surfaces: &[ImageSurface],
+        end_surfaces: &[ImageSurface],
+        fonts: &mut FontSystem,
+        swash: &mut SwashCache,
+        glyphs: &mut GlyphCache,
+    ) -> ImageSurface {
         let start_sizes: Vec<(f64, f64)> = start_surfaces
             .iter()
             .map(|s| (s.width() as f64, s.height() as f64))
@@ -374,8 +348,8 @@ impl DockCtx {
         let height = self.last_layout.rect.height().ceil().max(1.0) as i32;
         let surface = self.frames.next(width, height);
         let widget_surfaces = draw::DockWidgetSurfaces {
-            start: &start_surfaces,
-            end: &end_surfaces,
+            start: start_surfaces,
+            end: end_surfaces,
         };
         draw::paint(
             &surface,
@@ -385,8 +359,8 @@ impl DockCtx {
             &self.config,
             &self.icon_surface_cache,
             fonts,
-            &mut self.swash_cache,
-            &mut self.glyph_cache,
+            swash,
+            glyphs,
             &mut self.text_cache,
         );
 
@@ -396,7 +370,10 @@ impl DockCtx {
 
 impl WidgetContext for DockCtx {
     fn redraw(&mut self) -> ImageSurface {
-        FONTS.with_borrow_mut(|fonts| self.render(fonts))
+        let (start_surfaces, end_surfaces) = self.draw_child_widgets();
+        with_render_context(|fonts, swash, glyphs| {
+            self.render(&start_surfaces, &end_surfaces, fonts, swash, glyphs)
+        })
     }
 
     fn on_mouse_event(&mut self, _data: &MouseStateData, event: MouseEvent) -> bool {
@@ -407,16 +384,16 @@ impl WidgetContext for DockCtx {
                 if self.drag.is_active() {
                     false
                 } else if has_widgets {
-                    let route = self
-                        .widget_router
-                        .on_mouse_event(MouseEvent::Enter(position), |pos| {
-                            match_dock_widget(
-                                &self.last_layout,
-                                &self.start_widgets,
-                                &self.end_widgets,
-                                pos,
-                            )
-                        });
+                    let route =
+                        self.widget_router
+                            .on_mouse_event(MouseEvent::Enter(position), |pos| {
+                                match_dock_widget(
+                                    &self.last_layout,
+                                    &self.start_widgets,
+                                    &self.end_widgets,
+                                    pos,
+                                )
+                            });
                     let hover_changed = if route.hit {
                         self.last_layout.update_hover(None)
                     } else {
@@ -452,16 +429,16 @@ impl WidgetContext for DockCtx {
                     let widget_redraw = has_widgets && self.widget_router.cancel();
                     outcome.redraw || widget_redraw
                 } else if has_widgets {
-                    let route = self
-                        .widget_router
-                        .on_mouse_event(MouseEvent::Motion(position), |pos| {
-                            match_dock_widget(
-                                &self.last_layout,
-                                &self.start_widgets,
-                                &self.end_widgets,
-                                pos,
-                            )
-                        });
+                    let route =
+                        self.widget_router
+                            .on_mouse_event(MouseEvent::Motion(position), |pos| {
+                                match_dock_widget(
+                                    &self.last_layout,
+                                    &self.start_widgets,
+                                    &self.end_widgets,
+                                    pos,
+                                )
+                            });
                     let hover_changed = if route.hit {
                         self.last_layout.update_hover(None)
                     } else {
@@ -803,9 +780,7 @@ pub fn init_widget(
         drag: drag::DragState::with_anchor_shift(anchor_shift),
         widths: WidthCache::default(),
         frames: FrameBuffers::default(),
-        swash_cache: cosmic_text::SwashCache::new(),
         icon_surface_cache: HashMap::new(),
-        glyph_cache: draw::GlyphCache::default(),
         dock_data,
         handler,
         is_vertical,
@@ -943,5 +918,42 @@ mod tests {
             0,
             start + Duration::from_millis(120)
         ));
+    }
+
+    #[test]
+    fn dock_redraw_with_text_and_render_child_widgets_does_not_deadlock() {
+        use crate::animation::AnimationList;
+        use crate::widgets::boxed::{BoxedWidget, BoxedWidgetCtx};
+        use std::cell::Cell;
+
+        #[derive(Debug)]
+        struct TextAndRenderChild;
+        impl BoxedWidget for TextAndRenderChild {
+            fn content(&mut self) -> ImageSurface {
+                let _ = util::text::draw_text(
+                    "ok",
+                    util::text::TextConfig::new(
+                        cosmic_text::Family::SansSerif,
+                        None,
+                        cosmic_text::Color::rgba(255, 255, 255, 255),
+                        12,
+                    ),
+                );
+                with_render_context(|_, _, _| {
+                    ImageSurface::create(cairo::Format::ARgb32, 16, 16).unwrap()
+                })
+            }
+        }
+
+        let child = BoxedWidgetCtx::new(
+            TextAndRenderChild,
+            AnimationList::new(),
+            Rc::new(Cell::new(true)),
+        )
+        .make_rc();
+        // Mirrors DockCtx::redraw(): draw child widgets first, then acquire shared render context.
+        let surf = child.borrow_mut().draw();
+        assert_eq!((surf.width(), surf.height()), (16, 16));
+        with_render_context(|_, _, _| {});
     }
 }

@@ -5,14 +5,17 @@ use std::cell::UnsafeCell;
 use std::rc::Rc;
 
 use cairo::ImageSurface;
+use calloop::channel::Sender;
 use config::def::shared::KeyEventMap;
 use draw::RingDrawer;
 use interval_task::runner::Runner;
+use wayland_client::protocol::{wl_output::WlOutput, wl_surface::WlSurface};
 
 use config::def::widgets::boxed::ring::RingConfig;
 use preset::RunnerResult;
 
 use crate::mouse_state::MouseEvent;
+use crate::wayland::app::{dispatch_widget_action, AppAction};
 use crate::widgets::boxed::box_traits::BoxedWidget;
 use crate::widgets::boxed::BoxTemporaryCtx;
 
@@ -23,6 +26,10 @@ pub struct RingCtx {
     current: Rc<UnsafeCell<RunnerResult>>,
     drawer: RingDrawer,
     event_map: KeyEventMap,
+    action_sender: Sender<AppAction>,
+    output: WlOutput,
+    surface: WlSurface,
+    unpin_parent_on_action: bool,
 }
 
 impl BoxedWidget for RingCtx {
@@ -47,7 +54,19 @@ impl BoxedWidget for RingCtx {
                 true
             }
             MouseEvent::Release(_, key) => {
-                self.event_map.call(key);
+                if let Some(action) = self.event_map.get_action(key) {
+                    dispatch_widget_action(
+                        &action,
+                        &self.action_sender,
+                        &self.output,
+                        &self.surface,
+                    );
+                    if self.unpin_parent_on_action {
+                        let _ = self
+                            .action_sender
+                            .send(AppAction::UnpinSurface(self.surface.clone()));
+                    }
+                }
                 false
             }
             _ => false,
@@ -75,5 +94,9 @@ pub fn init_widget(box_temp_ctx: &mut BoxTemporaryCtx, mut conf: RingConfig) -> 
         current,
         drawer,
         event_map: conf.event_map,
+        action_sender: box_temp_ctx.action_sender(),
+        output: box_temp_ctx.output(),
+        surface: box_temp_ctx.surface(),
+        unpin_parent_on_action: box_temp_ctx.unpin_parent_on_action(),
     }
 }

@@ -1,7 +1,9 @@
+pub mod button;
 pub mod ring;
 pub mod text;
 pub mod tray;
 
+use button::BoxedButtonConfig;
 use knus::DecodeScalar;
 use ring::RingConfig;
 use schemars::JsonSchema;
@@ -89,6 +91,7 @@ impl Align {
 #[derive(Debug, Deserialize, JsonSchema, Clone)]
 #[serde(rename_all = "kebab-case", tag = "type")]
 pub enum BoxedWidget {
+    Button(BoxedButtonConfig),
     Ring(RingConfig),
     Text(TextConfig),
     Tray(TrayConfig),
@@ -100,13 +103,14 @@ impl<S: knus::traits::ErrorSpan> knus::Decode<S> for BoxedWidget {
         ctx: &mut knus::decode::Context<S>,
     ) -> Result<Self, knus::errors::DecodeError<S>> {
         let widget = match argv_str(node, ctx)?.as_ref() {
+            "button" => Self::Button(BoxedButtonConfig::decode_node(node, ctx)?),
             "ring" => Self::Ring(RingConfig::decode_node(node, ctx)?),
             "text" => Self::Text(TextConfig::decode_node(node, ctx)?),
             "tray" => Self::Tray(TrayConfig::decode_node(node, ctx)?),
             name => {
                 return Err(knus::errors::DecodeError::unexpected(
                     &node.node_name,
-                    "ring, text or tray",
+                    "button, ring, text or tray",
                     format!("Unknown widget type: {name}"),
                 ))
             }

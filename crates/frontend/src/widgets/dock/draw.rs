@@ -1,10 +1,15 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
 use backend::dock::icons::IconKey;
 use cairo::{Context, ImageSurface, Rectangle, SurfaceType};
 use config::def::widgets::dock::{DockConfig, ResolvedDockStyle, ShowTitles};
-use cosmic_text::{CacheKey, Color, FontSystem, SwashCache};
+use cosmic_text::{Color, FontSystem, SwashCache};
 use util::color::cairo_set_color;
+
+use crate::widgets::render::{
+    draw_rounded_rect, paint_buffer, rounded_rect_path, GlyphCache, TextCache as SharedTextCache,
+    TextOverflow,
+};
 
 use super::drag::ActiveDrag;
 use super::layout::{DockLayout, DockPlaceholder, WorkspaceKey};
@@ -16,52 +21,6 @@ fn scale_alpha(color: Color, factor: f64) -> Color {
         color.b(),
         (color.a() as f64 * factor.clamp(0.0, 1.0)).round() as u8,
     )
-}
-
-fn rounded_rect_path(cr: &Context, x: f64, y: f64, w: f64, h: f64, radius: f64) {
-    let r = radius.clamp(0.0, (w / 2.0).min(h / 2.0).max(0.0));
-    let degrees = std::f64::consts::PI / 180.0;
-    cr.new_sub_path();
-    cr.arc(x + w - r, y + r, r, -90.0 * degrees, 0.0 * degrees);
-    cr.arc(x + w - r, y + h - r, r, 0.0 * degrees, 90.0 * degrees);
-    cr.arc(x + r, y + h - r, r, 90.0 * degrees, 180.0 * degrees);
-    cr.arc(x + r, y + r, r, 180.0 * degrees, 270.0 * degrees);
-    cr.close_path();
-}
-
-fn draw_rounded_rect(
-    cr: &Context,
-    rect: &Rectangle,
-    radius: f64,
-    border_width: f64,
-    border_color: Color,
-    bg_color: Color,
-) {
-    let (x, y, w, h) = (rect.x(), rect.y(), rect.width(), rect.height());
-    if w <= 0.0 || h <= 0.0 {
-        return;
-    }
-
-    rounded_rect_path(cr, x, y, w, h, radius);
-    cairo_set_color(cr, bg_color);
-    cr.fill().unwrap();
-
-    if border_width > 0.0 && w > border_width && h > border_width {
-        let half_border = border_width / 2.0;
-        rounded_rect_path(
-            cr,
-            x + half_border,
-            y + half_border,
-            w - border_width,
-            h - border_width,
-            (radius - half_border).max(0.0),
-        );
-        cr.set_line_width(border_width);
-        cairo_set_color(cr, border_color);
-        cr.stroke().unwrap();
-    } else {
-        cr.new_path();
-    }
 }
 
 fn draw_dashed_placeholder(
@@ -124,15 +83,9 @@ fn draw_dashed_placeholder(
     cr.set_dash(&[], 0.0);
 }
 
-#[derive(Clone, Copy)]
-enum TextOverflow {
-    Clip,
-    Ellipsis,
-}
-
 // Each slot has fixed typography for the lifetime of this Dock config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum TextSlot {
+pub(super) enum TextSlot {
     Workspace(WorkspaceKey),
     Status,
     Icon(u64),
@@ -141,76 +94,9 @@ enum TextSlot {
     DragTitle,
 }
 
-#[derive(Debug)]
-struct CachedText {
-    text: String,
-    width: f64,
-    height: f64,
-    buffer: cosmic_text::Buffer,
-    used: bool,
-}
+pub(super) type TextCache = SharedTextCache<TextSlot>;
 
-#[derive(Debug, Default)]
-pub(super) struct TextCache(HashMap<TextSlot, CachedText>);
-
-#[derive(Debug)]
-struct Glyph {
-    mask: ImageSurface,
-    left: i32,
-    top: i32,
-}
-
-// Keep only the Cairo mask, not a second copy of every bitmap in Swash.
-#[derive(Debug, Default)]
-pub(super) struct GlyphCache {
-    entries: HashMap<CacheKey, Option<Glyph>>,
-    order: VecDeque<CacheKey>,
-}
-
-impl GlyphCache {
-    const LIMIT: usize = 2048;
-
-    fn get(
-        &mut self,
-        fonts: &mut FontSystem,
-        swash: &mut SwashCache,
-        key: CacheKey,
-    ) -> Option<&Glyph> {
-        if self.entries.len() == Self::LIMIT && !self.entries.contains_key(&key) {
-            self.entries.remove(&self.order.pop_front().unwrap());
-        }
-        self.entries
-            .entry(key)
-            .or_insert_with(|| {
-                self.order.push_back(key);
-                let image = swash.get_image_uncached(fonts, key)?;
-                if image.data.is_empty() || image.content != cosmic_text::SwashContent::Mask {
-                    return None;
-                }
-                let p = image.placement;
-                let width = p.width as usize;
-                let mut mask =
-                    ImageSurface::create(cairo::Format::A8, p.width as i32, p.height as i32)
-                        .ok()?;
-                let stride = mask.stride() as usize;
-                for (dst, src) in mask
-                    .data()
-                    .ok()?
-                    .chunks_exact_mut(stride)
-                    .zip(image.data.chunks_exact(width))
-                {
-                    dst[..width].copy_from_slice(src);
-                }
-                Some(Glyph {
-                    mask,
-                    left: p.left,
-                    top: p.top,
-                })
-            })
-            .as_ref()
-    }
-}
-
+#[allow(clippy::too_many_arguments)]
 fn paint_text(
     cache: &mut TextCache,
     slot: TextSlot,
@@ -227,7 +113,7 @@ fn paint_text(
     font_system: &mut FontSystem,
     swash_cache: &mut SwashCache,
     glyph_cache: &mut GlyphCache,
-) -> () {
+) {
     let (x, y, w_limit, h_limit) = (rect.x(), rect.y(), rect.width(), rect.height());
 
     if text.is_empty() || w_limit <= 0.0 {
@@ -239,82 +125,18 @@ fn paint_text(
     cr.clip();
 
     let font_height = font_size as f64 * line_height;
-    let width = if wrap || matches!(overflow, TextOverflow::Ellipsis) {
-        w_limit
-    } else {
-        0.0
-    };
-    let mut shape = || {
-        let mut buffer = cosmic_text::Buffer::new(
-            font_system,
-            cosmic_text::Metrics::new(font_size as f32, font_height as f32),
-        );
-
-        let buffer_width = if wrap { Some(w_limit as f32) } else { None };
-        buffer.set_size(font_system, buffer_width, Some(h_limit as f32));
-
-        let attrs = cosmic_text::Attrs::new().family(*font_family);
-        buffer.set_text(font_system, text, &attrs, cosmic_text::Shaping::Advanced);
-        buffer.shape_until_scroll(font_system, true);
-
-        if !wrap
-            && matches!(overflow, TextOverflow::Ellipsis)
-            && buffer.layout_runs().any(|run| run.line_w > w_limit as f32)
-        {
-            let boundaries: Vec<_> = text
-                .char_indices()
-                .map(|(offset, _)| offset)
-                .chain(std::iter::once(text.len()))
-                .collect();
-            let mut low = 0;
-            let mut high = boundaries.len() - 1;
-            while low < high {
-                let middle = (low + high + 1) / 2;
-                let candidate = format!("{}…", &text[..boundaries[middle]]);
-                buffer.set_text(
-                    font_system,
-                    &candidate,
-                    &attrs,
-                    cosmic_text::Shaping::Advanced,
-                );
-                buffer.shape_until_scroll(font_system, true);
-                if buffer.layout_runs().all(|run| run.line_w <= w_limit as f32) {
-                    low = middle;
-                } else {
-                    high = middle - 1;
-                }
-            }
-            let candidate = format!("{}…", &text[..boundaries[low]]);
-            buffer.set_text(
-                font_system,
-                &candidate,
-                &attrs,
-                cosmic_text::Shaping::Advanced,
-            );
-            buffer.shape_until_scroll(font_system, true);
-        }
-
-        CachedText {
-            text: text.to_owned(),
-            width,
-            height: h_limit,
-            buffer,
-            used: true,
-        }
-    };
-    let entry = cache.0.entry(slot);
-    let cached = match entry {
-        std::collections::hash_map::Entry::Occupied(mut entry) => {
-            let old = entry.get();
-            if old.text != text || old.width != width || old.height != h_limit {
-                entry.insert(shape());
-            }
-            entry.into_mut()
-        }
-        std::collections::hash_map::Entry::Vacant(entry) => entry.insert(shape()),
-    };
-    cached.used = true;
-    let buffer = &cached.buffer;
+    let cached = cache.get_or_shape(
+        slot,
+        font_system,
+        text,
+        font_size,
+        line_height,
+        *font_family,
+        Some(w_limit),
+        Some(h_limit),
+        wrap,
+        overflow,
+    );
 
     let max_lines = if wrap {
         ((h_limit / font_height).round() as usize).max(1)
@@ -322,34 +144,22 @@ fn paint_text(
         1
     };
 
-    let visible_lines = buffer.layout_runs().count().min(max_lines);
+    let visible_lines = cached.line_count.min(max_lines);
     if visible_lines > 0 {
         let total_text_height = visible_lines as f64 * font_height;
         let center_offset_y = (h_limit - total_text_height) / 2.0;
-
-        for run in buffer.layout_runs().take(visible_lines) {
-            let center_offset_x = if align_center {
-                (w_limit - run.line_w as f64) / 2.0
-            } else {
-                0.0
-            };
-
-            cairo_set_color(cr, color);
-
-            for glyph in run.glyphs.iter() {
-                let line_start_x = (x + center_offset_x) as f32;
-                let line_start_y = (y + center_offset_y) as f32 + run.line_y;
-
-                let physical_glyph = glyph.physical((line_start_x, line_start_y), 1.0);
-                if let Some(glyph) =
-                    glyph_cache.get(font_system, swash_cache, physical_glyph.cache_key)
-                {
-                    let x = (physical_glyph.x + glyph.left) as f64;
-                    let y = (physical_glyph.y - glyph.top) as f64;
-                    cr.mask_surface(&glyph.mask, x, y).unwrap();
-                }
-            }
-        }
+        paint_buffer(
+            cr,
+            &cached.buffer,
+            x,
+            y + center_offset_y,
+            visible_lines,
+            align_center.then_some(w_limit),
+            color,
+            font_system,
+            swash_cache,
+            glyph_cache,
+        );
     }
     cr.restore().unwrap();
 }
@@ -373,9 +183,7 @@ pub(super) fn paint(
     glyph_cache: &mut GlyphCache,
     text_cache: &mut TextCache,
 ) {
-    text_cache
-        .0
-        .retain(|_, entry| std::mem::take(&mut entry.used));
+    text_cache.sweep_unused();
     let wk_font_size = config.workspaces.font_size;
     let wk_show_titles = config.workspaces.show_titles;
 
@@ -912,24 +720,24 @@ mod tests {
         let key = buffer.layout_runs().next().unwrap().glyphs[0]
             .physical((0.0, 0.0), 1.0)
             .cache_key;
-        let pixels = |glyph: &Glyph| {
+        let pixels = |glyph: &crate::widgets::render::CachedGlyph| {
             let mut bytes = Vec::new();
             glyph
-                .mask
+                .surface
                 .with_data(|data| bytes.extend_from_slice(data))
                 .unwrap();
             bytes
         };
         let original = pixels(glyphs.get(&mut fonts, &mut swash, key).unwrap());
         for n in 1..=GlyphCache::LIMIT {
-            let variant = CacheKey {
+            let variant = cosmic_text::CacheKey {
                 font_size_bits: (14.0 + n as f32 / 256.0).to_bits(),
                 ..key
             };
             glyphs.get(&mut fonts, &mut swash, variant);
         }
-        assert_eq!(glyphs.entries.len(), GlyphCache::LIMIT);
-        assert!(!glyphs.entries.contains_key(&key));
+        assert_eq!(glyphs.len(), GlyphCache::LIMIT);
+        assert!(!glyphs.contains(&key));
         assert_eq!(
             pixels(glyphs.get(&mut fonts, &mut swash, key).unwrap()),
             original
@@ -1064,16 +872,7 @@ mod tests {
             cr.set_source_rgb(1.0, 0.0, 0.0);
             cr.paint().unwrap();
         }
-        let icons = [(
-            IconKey {
-                app_id: "app".into(),
-                size: 16,
-                theme: None,
-                fallback: None,
-            },
-            icon,
-        )]
-        .into();
+        let icons = [(IconKey::app_id("app".into(), 16, None, None), icon)].into();
         let mut fonts = FontSystem::new();
         // Icon finishes loading after layout; painting must pick it up immediately.
         let layout = DockLayout::calculate(&data, &config, &HashMap::new(), &mut fonts, false);

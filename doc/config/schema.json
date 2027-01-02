@@ -31,8 +31,417 @@
         "bottom-right"
       ]
     },
+    "AppMenu": {
+      "type": "object",
+      "properties": {
+        "animation-curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 12.0
+        },
+        "border-width": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "cell-height": {
+          "type": "number",
+          "format": "double",
+          "default": 96.0
+        },
+        "cell-width": {
+          "type": "number",
+          "format": "double",
+          "default": 108.0
+        },
+        "clear-search-on-close": {
+          "type": "boolean",
+          "default": true
+        },
+        "color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "columns": {
+          "type": "integer",
+          "format": "uint",
+          "default": 5,
+          "minimum": 0
+        },
+        "edge": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "extra-trigger-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "fg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "font-family": {
+          "type": "string",
+          "default": "monospace",
+          "enum": [
+            "serif",
+            "sans-serif",
+            "cursive",
+            "fantasy",
+            "monospace"
+          ]
+        },
+        "font-size": {
+          "type": "integer",
+          "format": "int32",
+          "default": 13
+        },
+        "gap": {
+          "type": "number",
+          "format": "double",
+          "default": 12.0
+        },
+        "icon-fallback": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "icon-size": {
+          "type": "number",
+          "format": "double",
+          "default": 48.0
+        },
+        "icon-theme": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "ignore-exclusive": {
+          "type": "boolean",
+          "default": false
+        },
+        "item-bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "item-border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "item-border-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 8.0
+        },
+        "item-border-width": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "item-gap": {
+          "type": "number",
+          "format": "double",
+          "default": 8.0
+        },
+        "item-hover-bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "item-selected-bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "item-selected-border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "keyboard-interactivity": {
+          "$ref": "#/$defs/KeyboardMode"
+        },
+        "layer": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom",
+            "background",
+            "overlay"
+          ]
+        },
+        "margins": {
+          "$ref": "#/$defs/NumMargins"
+        },
+        "monitor": {
+          "$ref": "#/$defs/MonitorSpecifier"
+        },
+        "namespace": {
+          "type": "string",
+          "default": ""
+        },
+        "offset": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "pin-key": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 274,
+          "minimum": 0
+        },
+        "pin-on-startup": {
+          "type": "boolean",
+          "default": false
+        },
+        "pin-with-key": {
+          "type": "boolean",
+          "default": false
+        },
+        "pinnable": {
+          "type": "boolean",
+          "default": false
+        },
+        "position": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "preview-size": {
+          "$ref": "#/$defs/NumOrRelative"
+        },
+        "scroll-step": {
+          "type": "number",
+          "format": "double",
+          "default": 48.0
+        },
+        "scrollbar-bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "scrollbar-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "scrollbar-width": {
+          "type": "number",
+          "format": "double",
+          "default": 6.0
+        },
+        "search": {
+          "$ref": "#/$defs/SearchBarConfig"
+        },
+        "selected-fg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "terminal": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "transition-duration": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
+          "minimum": 0
+        },
+        "trigger-on-hover": {
+          "type": "boolean",
+          "default": true
+        },
+        "unpin-on": {
+          "$ref": "#/$defs/UnpinOn"
+        },
+        "visible-rows": {
+          "type": "integer",
+          "format": "uint",
+          "default": 4,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "edge"
+      ]
+    },
     "BoxedWidget": {
       "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WidgetAction"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "active-bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "border-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "border-radius": {
+              "type": "number",
+              "format": "double",
+              "default": 8.0
+            },
+            "border-width": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "event-map": {
+              "$ref": "#/$defs/KeyEventMap"
+            },
+            "fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "font-size": {
+              "type": "integer",
+              "format": "int32",
+              "default": 14
+            },
+            "gap": {
+              "type": "number",
+              "format": "double",
+              "default": 6.0
+            },
+            "height": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double",
+              "default": null
+            },
+            "hover-animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "hover-bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "hover-border-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "hover-fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "hover-transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 140,
+              "minimum": 0
+            },
+            "icon": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "icon-fallback": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "icon-position": {
+              "$ref": "#/$defs/IconPosition"
+            },
+            "icon-size": {
+              "type": "number",
+              "format": "double",
+              "default": 24.0
+            },
+            "icon-theme": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "margins": {
+              "$ref": "#/$defs/NumMargins"
+            },
+            "type": {
+              "type": "string",
+              "const": "button"
+            },
+            "unpin-on-action": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "default": null
+            },
+            "width": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double",
+              "default": null
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
         {
           "type": "object",
           "properties": {
@@ -255,6 +664,161 @@
         }
       },
       "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WidgetAction"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "active-bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "border-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "border-radius": {
+              "type": "number",
+              "format": "double",
+              "default": 8.0
+            },
+            "border-width": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "event-map": {
+              "$ref": "#/$defs/KeyEventMap"
+            },
+            "fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "font-family": {
+              "type": "string",
+              "default": "monospace",
+              "enum": [
+                "serif",
+                "sans-serif",
+                "cursive",
+                "fantasy",
+                "monospace"
+              ]
+            },
+            "font-size": {
+              "type": "integer",
+              "format": "int32",
+              "default": 14
+            },
+            "gap": {
+              "type": "number",
+              "format": "double",
+              "default": 6.0
+            },
+            "height": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double",
+              "default": null
+            },
+            "hover-animation-curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "hover-bg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "hover-border-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "hover-fg-color": {
+              "type": "string",
+              "default": "#00000000"
+            },
+            "hover-transition-duration": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 140,
+              "minimum": 0
+            },
+            "icon": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "icon-fallback": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "icon-position": {
+              "$ref": "#/$defs/IconPosition"
+            },
+            "icon-size": {
+              "type": "number",
+              "format": "double",
+              "default": 24.0
+            },
+            "icon-theme": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "margins": {
+              "$ref": "#/$defs/NumMargins"
+            },
+            "type": {
+              "type": "string",
+              "const": "button"
+            },
+            "unpin-on-action": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "default": null
+            },
+            "width": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double",
+              "default": null
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
         {
           "type": "object",
           "properties": {
@@ -495,6 +1059,9 @@
           "type": "boolean",
           "default": false
         },
+        "keyboard-interactivity": {
+          "$ref": "#/$defs/KeyboardMode"
+        },
         "layer": {
           "type": "string",
           "enum": [
@@ -562,8 +1129,15 @@
           "default": 300,
           "minimum": 0
         },
+        "trigger-on-hover": {
+          "type": "boolean",
+          "default": true
+        },
         "type": {
           "const": "btn"
+        },
+        "unpin-on": {
+          "$ref": "#/$defs/UnpinOn"
         }
       },
       "required": [
@@ -651,6 +1225,9 @@
         "ignore-exclusive": {
           "type": "boolean",
           "default": false
+        },
+        "keyboard-interactivity": {
+          "$ref": "#/$defs/KeyboardMode"
         },
         "layer": {
           "type": "string",
@@ -776,6 +1353,13 @@
           "default": 300,
           "minimum": 0
         },
+        "trigger-on-hover": {
+          "type": "boolean",
+          "default": true
+        },
+        "unpin-on": {
+          "$ref": "#/$defs/UnpinOn"
+        },
         "widgets-end": {
           "$ref": "#/$defs/DockWidgetSection"
         },
@@ -864,6 +1448,15 @@
         "menu-top"
       ]
     },
+    "IconPosition": {
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom",
+        "left",
+        "right"
+      ]
+    },
     "KeyEventMap": {
       "type": "object",
       "additionalProperties": false,
@@ -875,6 +1468,14 @@
           "type": "string"
         }
       }
+    },
+    "KeyboardMode": {
+      "type": "string",
+      "enum": [
+        "none",
+        "on-demand",
+        "exclusive"
+      ]
     },
     "Margins": {
       "type": "object",
@@ -1377,6 +1978,81 @@
         }
       ]
     },
+    "SearchBarConfig": {
+      "type": "object",
+      "properties": {
+        "bg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "border-radius": {
+          "type": "number",
+          "format": "double",
+          "default": 8.0
+        },
+        "border-width": {
+          "type": "number",
+          "format": "double",
+          "default": 1.5
+        },
+        "cursor-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "fg-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "focus-border-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "font-family": {
+          "type": "string",
+          "default": "monospace",
+          "enum": [
+            "serif",
+            "sans-serif",
+            "cursive",
+            "fantasy",
+            "monospace"
+          ]
+        },
+        "font-size": {
+          "type": "integer",
+          "format": "int32",
+          "default": 16
+        },
+        "height": {
+          "type": "number",
+          "format": "double",
+          "default": 40.0
+        },
+        "placeholder": {
+          "type": "string",
+          "default": "Search applications..."
+        },
+        "placeholder-color": {
+          "type": "string",
+          "default": "#00000000"
+        },
+        "position": {
+          "$ref": "#/$defs/SearchPosition"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SearchPosition": {
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom"
+      ]
+    },
     "SessionConfig": {
       "description": "Layout session persistence.\n\nWhen enabled, the backend keeps a JSONC snapshot of the Niri layout under\n`$XDG_STATE_HOME/way-edges/` and restores it on startup. The feature is\nopt-in so it never changes the behavior of existing configurations.",
       "type": "object",
@@ -1485,6 +2161,9 @@
           "type": "boolean",
           "default": false
         },
+        "keyboard-interactivity": {
+          "$ref": "#/$defs/KeyboardMode"
+        },
         "layer": {
           "type": "string",
           "enum": [
@@ -1574,8 +2253,15 @@
           "default": 300,
           "minimum": 0
         },
+        "trigger-on-hover": {
+          "type": "boolean",
+          "default": true
+        },
         "type": {
           "const": "slider"
+        },
+        "unpin-on": {
+          "$ref": "#/$defs/UnpinOn"
         }
       },
       "required": [
@@ -1637,6 +2323,59 @@
           "required": [
             "type",
             "cmd"
+          ]
+        }
+      ]
+    },
+    "UnpinOn": {
+      "default": "never",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "never",
+            "esc",
+            "unfocus",
+            "action"
+          ]
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "esc",
+              "unfocus",
+              "action"
+            ]
+          }
+        }
+      ]
+    },
+    "WidgetAction": {
+      "oneOf": [
+        {
+          "description": "Shell command or internal action prefix (way-edges:togglepin:<ns>)",
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "exec",
+                "togglepin"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "target"
           ]
         }
       ]
@@ -1704,6 +2443,19 @@
             }
           },
           "$ref": "#/$defs/Dock",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "app-menu"
+            }
+          },
+          "$ref": "#/$defs/AppMenu",
           "required": [
             "type"
           ]
@@ -1949,6 +2701,9 @@
           "type": "boolean",
           "default": false
         },
+        "keyboard-interactivity": {
+          "$ref": "#/$defs/KeyboardMode"
+        },
         "layer": {
           "type": "string",
           "enum": [
@@ -2032,8 +2787,15 @@
           "default": 300,
           "minimum": 0
         },
+        "trigger-on-hover": {
+          "type": "boolean",
+          "default": true
+        },
         "type": {
           "const": "workspace"
+        },
+        "unpin-on": {
+          "$ref": "#/$defs/UnpinOn"
         },
         "workspace-animation-curve": {
           "$ref": "#/$defs/Curve"
@@ -2229,6 +2991,9 @@
             "$ref": "#/$defs/BoxedWidgetConfig"
           }
         },
+        "keyboard-interactivity": {
+          "$ref": "#/$defs/KeyboardMode"
+        },
         "layer": {
           "type": "string",
           "enum": [
@@ -2293,8 +3058,15 @@
           "default": 300,
           "minimum": 0
         },
+        "trigger-on-hover": {
+          "type": "boolean",
+          "default": true
+        },
         "type": {
           "const": "wrap-box"
+        },
+        "unpin-on": {
+          "$ref": "#/$defs/UnpinOn"
         }
       },
       "required": [

@@ -360,11 +360,13 @@ impl DockLayout {
                     ShowTitles::Never => false,
                 }
         };
-        let icon_key = |window: &backend::dock::DockWindowData| IconKey {
-            app_id: window.app_id.clone().unwrap_or_default(),
-            theme: config.windows.icon_theme.clone(),
-            size: icon_size as u32,
-            fallback: config.windows.icon_fallback.clone(),
+        let icon_key = |window: &backend::dock::DockWindowData| {
+            IconKey::app_id(
+                window.app_id.clone().unwrap_or_default(),
+                icon_size as u32,
+                config.windows.icon_theme.clone(),
+                config.windows.icon_fallback.clone(),
+            )
         };
         let icon_dimensions = |window: &backend::dock::DockWindowData| {
             if !icons_enabled {

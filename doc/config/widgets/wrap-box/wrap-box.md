@@ -91,6 +91,7 @@ outlook "board" {
 
 the rest of the widget config:
 
+- [Button](button.md)
 - [Ring](ring.md)
 - [Text](text.md)
 - [Tray](tray.md)

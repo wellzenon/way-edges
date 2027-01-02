@@ -13,8 +13,13 @@ impl DrawCore {
     pub fn new(conf: &CommonConfig) -> Self {
         let visible_y_func = make_visible_y_func(conf.edge);
         let pop_coordinate_func = make_pop_coordiante_pose_func(conf.edge);
+        let extra_trigger_size = if conf.trigger_on_hover {
+            conf.extra_trigger_size.get_num().unwrap() as i32
+        } else {
+            0
+        };
         Self {
-            extra_trigger_size: conf.extra_trigger_size.get_num().unwrap() as i32,
+            extra_trigger_size,
             preview_size: conf.preview_size,
             visible_y_func,
             pop_coordinate_func,

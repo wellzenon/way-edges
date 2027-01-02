@@ -14,7 +14,9 @@ use config::def::widgets::boxed::text::{TextConfig, TextPreset};
 use util::shell::shell_cmd;
 
 use super::super::box_traits::BoxedWidget;
+use crate::wayland::app::{dispatch_widget_action, AppAction};
 use crate::widgets::boxed::BoxTemporaryCtx;
+use wayland_client::protocol::{wl_output::WlOutput, wl_surface::WlSurface};
 
 fn time_preset(
     s: Sender<String>,
@@ -79,6 +81,10 @@ pub struct TextCtx {
     text: Rc<UnsafeCell<String>>,
     drawer: TextDrawer,
     event_map: KeyEventMap,
+    action_sender: Sender<AppAction>,
+    output: WlOutput,
+    surface: WlSurface,
+    unpin_parent_on_action: bool,
 }
 
 impl BoxedWidget for TextCtx {
@@ -88,7 +94,14 @@ impl BoxedWidget for TextCtx {
     }
     fn on_mouse_event(&mut self, e: crate::mouse_state::MouseEvent) -> bool {
         if let crate::mouse_state::MouseEvent::Release(_, k) = e {
-            self.event_map.call(k);
+            if let Some(action) = self.event_map.get_action(k) {
+                dispatch_widget_action(&action, &self.action_sender, &self.output, &self.surface);
+                if self.unpin_parent_on_action {
+                    let _ = self
+                        .action_sender
+                        .send(AppAction::UnpinSurface(self.surface.clone()));
+                }
+            }
         };
         false
     }
@@ -114,5 +127,9 @@ pub fn init_text(box_temp_ctx: &mut BoxTemporaryCtx, conf: TextConfig) -> impl B
         text,
         drawer,
         event_map: conf.event_map,
+        action_sender: box_temp_ctx.action_sender(),
+        output: box_temp_ctx.output(),
+        surface: box_temp_ctx.surface(),
+        unpin_parent_on_action: box_temp_ctx.unpin_parent_on_action(),
     }
 }

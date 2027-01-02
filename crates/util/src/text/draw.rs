@@ -150,8 +150,16 @@ fn draw_text_inner(
     canvas
 }
 
+pub fn with_font_system<R>(f: impl FnOnce(&mut FontSystem) -> R) -> R {
+    let mut font_system = FONT_SYSTEM
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    f(&mut font_system)
+}
+
 pub fn draw_text(text: &str, config: TextConfig) -> Canvas {
-    let mut swash_cache = SWASH_CACHE.lock().unwrap();
-    let mut font_system = FONT_SYSTEM.lock().unwrap();
-    draw_text_inner(text, config, &mut swash_cache, &mut font_system)
+    let mut swash_cache = SWASH_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    with_font_system(|font_system| draw_text_inner(text, config, &mut swash_cache, font_system))
 }
