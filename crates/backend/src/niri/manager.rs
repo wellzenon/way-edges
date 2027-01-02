@@ -676,12 +676,6 @@ async fn run_action_worker(mut receiver: tokio::sync::mpsc::Receiver<niri_ipc::A
 
 static MANAGER: OnceLock<NiriManager> = OnceLock::new();
 static LISTENER: Once = Once::new();
-/// Serializes every action sent to Niri through one long-lived connection.
-///
-/// Ordering matters during session restore: workspace names must be set before
-/// windows are moved to those names. Spawning one connection per batch let
-/// batches race each other and produced partially applied restores.
-static ACTION_SENDER: OnceLock<tokio::sync::mpsc::UnboundedSender<Action>> = OnceLock::new();
 
 pub fn get_manager() -> &'static NiriManager {
     let manager = MANAGER.get_or_init(NiriManager::new);
