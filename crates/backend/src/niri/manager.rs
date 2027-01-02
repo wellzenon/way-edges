@@ -31,6 +31,9 @@ pub struct DataCache {
 /// It handles the Niri IPC connection, manages the unified DataCache,
 /// owns all widget registries (dock and workspace), and dynamically tracks
 /// the demand for windows and workspaces from frontend widgets.
+const ACTION_QUEUE_CAPACITY: usize = 256;
+const ACTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct NiriManager {
     pub cache: RwLock<DataCache>,
     needs_windows: AtomicBool,
@@ -42,6 +45,9 @@ pub struct NiriManager {
 
     // Icon pixel cache — shared across all dock widgets via Arc.
     icon_cache: Arc<RwLock<HashMap<IconKey, IconStatus>>>,
+
+    // Serializes actions through a single long-lived Niri IPC connection.
+    action_sender: OnceLock<tokio::sync::mpsc::Sender<niri_ipc::Action>>,
 }
 
 impl NiriManager {
@@ -53,6 +59,7 @@ impl NiriManager {
             dock_registry: RwLock::new(DockRegistry::new()),
             workspace_registry: RwLock::new(WorkspaceCtx::new()),
             icon_cache: Arc::new(RwLock::new(HashMap::new())),
+            action_sender: OnceLock::new(),
         }
     }
 
@@ -300,47 +307,68 @@ impl NiriManager {
         self.execute_actions(vec![action]);
     }
 
+    /// Centers a window on its output.
+    pub fn center_window(&self, window_id: u64) {
+        self.execute_action(niri_ipc::Action::CenterWindow {
+            id: Some(window_id),
+        });
+    }
+
+    /// Resizes the column of a window by `delta` (proportion of the working area).
+    /// Floating windows are resized in logical pixels instead.
+    pub fn resize_window(&self, window_id: u64, delta: f64, output_width: f64) {
+        let is_floating = self
+            .cache
+            .read()
+            .unwrap()
+            .windows
+            .get(&window_id)
+            .is_some_and(|window| window.is_floating);
+
+        let Some(change) = window_width_change(is_floating, delta, output_width) else {
+            return;
+        };
+
+        self.execute_action(niri_ipc::Action::SetWindowWidth {
+            id: Some(window_id),
+            change,
+        });
+    }
+
+    /// Focuses the workspace `delta` positions away from the active workspace
+    /// of `output`, wrapping around the output's workspace list.
+    pub fn focus_workspace_by_offset(&self, output: &str, delta: i32) {
+        if delta == 0 {
+            return;
+        }
+        let workspace_id = {
+            let cache = self.cache.read().unwrap();
+            workspace_id_by_offset(&cache.workspaces, output, delta)
+        };
+        let Some(workspace_id) = workspace_id else {
+            return;
+        };
+
+        self.execute_action(niri_ipc::Action::FocusWorkspace {
+            reference: niri_ipc::WorkspaceReferenceArg::Id(workspace_id),
+        });
+    }
+
     /// Pushes a batch of actions through a single connection, preserving order.
-    /// Used by the session restore, where action order matters.
     pub fn execute_actions(&self, actions: Vec<niri_ipc::Action>) {
         if actions.is_empty() {
             return;
         }
         log::debug!("niri: queueing {} actions", actions.len());
-        let sender = ACTION_SENDER.get_or_init(|| {
-            let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-            get_backend_runtime_handle().spawn(async move {
-                let mut conn: Option<Connection> = None;
-                while let Some(action) = receiver.recv().await {
-                    if conn.is_none() {
-                        conn = Connection::make_connection().await.ok();
-                    }
-                    let Some(connection) = conn.as_mut() else {
-                        log::warn!("niri action worker could not connect; dropping action");
-                        continue;
-                    };
-                    let result = tokio::time::timeout(
-                        std::time::Duration::from_secs(5),
-                        connection.push_request(niri_ipc::Request::Action(action)),
-                    )
-                    .await;
-                    match result {
-                        Ok(Ok(_)) => {}
-                        Ok(Err(error)) => {
-                            log::warn!("niri action failed: {error}");
-                            conn = None;
-                        }
-                        Err(_) => {
-                            log::warn!("niri action timed out; reconnecting");
-                            conn = None;
-                        }
-                    }
-                }
-            });
+        let sender = self.action_sender.get_or_init(|| {
+            let (sender, receiver) = tokio::sync::mpsc::channel(ACTION_QUEUE_CAPACITY);
+            get_backend_runtime_handle().spawn(run_action_worker(receiver));
             sender
         });
         for action in actions {
-            let _ = sender.send(action);
+            if let Err(err) = sender.try_send(action) {
+                log::warn!("dropping niri action: {err}");
+            }
         }
     }
 
@@ -556,6 +584,90 @@ pub fn get_workspace_by_index<'a>(
     };
 
     v.get(index).copied()
+}
+
+fn window_width_change(
+    is_floating: bool,
+    delta: f64,
+    output_width: f64,
+) -> Option<niri_ipc::SizeChange> {
+    if !delta.is_finite() || delta == 0.0 {
+        return None;
+    }
+    if is_floating {
+        if !output_width.is_finite() || output_width <= 0.0 {
+            return None;
+        }
+        let pixels = (delta * output_width).round();
+        if !pixels.is_finite() || pixels == 0.0 {
+            return None;
+        }
+        Some(niri_ipc::SizeChange::AdjustFixed(pixels as i32))
+    } else {
+        Some(niri_ipc::SizeChange::AdjustProportion(delta * 100.0))
+    }
+}
+
+/// Picks the workspace `delta` positions away from the active workspace of
+/// `output`, wrapping around. Returns `None` when the output has no workspace.
+fn workspace_id_by_offset(
+    workspaces: &BTreeMap<u64, Workspace>,
+    output: &str,
+    delta: i32,
+) -> Option<u64> {
+    let mut wps: Vec<&Workspace> = workspaces
+        .values()
+        .filter(|w| w.output.as_deref().unwrap_or_default() == output)
+        .collect();
+    wps.sort_by_key(|w| w.idx);
+    if wps.is_empty() {
+        return None;
+    }
+
+    let current = wps
+        .iter()
+        .position(|w| w.is_active)
+        .or_else(|| wps.iter().position(|w| w.is_focused))
+        .unwrap_or(0);
+    let next = (current as i64 + delta as i64).rem_euclid(wps.len() as i64) as usize;
+    Some(wps[next].id)
+}
+
+async fn run_action_worker(mut receiver: tokio::sync::mpsc::Receiver<niri_ipc::Action>) {
+    let mut conn: Option<Connection> = None;
+    while let Some(action) = receiver.recv().await {
+        if conn.is_none() {
+            match Connection::make_connection().await {
+                Ok(connection) => conn = Some(connection),
+                Err(error) => {
+                    log::warn!("niri action worker could not connect: {error}; dropping action");
+                    continue;
+                }
+            }
+        }
+        let Some(connection) = conn.as_mut() else {
+            continue;
+        };
+        let result = tokio::time::timeout(
+            ACTION_TIMEOUT,
+            connection.push_request(niri_ipc::Request::Action(action)),
+        )
+        .await;
+        match result {
+            Ok(Ok(Ok(_))) => {}
+            Ok(Ok(Err(error))) => {
+                log::warn!("niri rejected action: {error}");
+            }
+            Ok(Err(error)) => {
+                log::warn!("niri action failed: {error}");
+                conn = None;
+            }
+            Err(_) => {
+                log::warn!("niri action timed out; reconnecting");
+                conn = None;
+            }
+        }
+    }
 }
 
 // ==========================================
@@ -1084,6 +1196,43 @@ mod tests {
         assert!(receivers
             .iter()
             .all(|receiver| receiver.try_recv().is_err()));
+    }
+
+    #[test]
+    fn workspace_offset_wraps_and_ignores_other_outputs() {
+        let mut workspaces = BTreeMap::new();
+        for (id, idx, output) in [(10, 2, "A"), (1, 1, "A"), (3, 3, "A"), (4, 1, "B")] {
+            workspaces.insert(id, workspace(id, idx, output, false));
+        }
+        workspaces.values_mut().for_each(|w| w.is_active = false);
+        workspaces.get_mut(&10).unwrap().is_active = true;
+
+        assert_eq!(workspace_id_by_offset(&workspaces, "A", 1), Some(3));
+        assert_eq!(workspace_id_by_offset(&workspaces, "A", -1), Some(1));
+        assert_eq!(workspace_id_by_offset(&workspaces, "A", 2), Some(1));
+        assert_eq!(workspace_id_by_offset(&workspaces, "B", 1), Some(4));
+        assert_eq!(workspace_id_by_offset(&workspaces, "C", 1), None);
+
+        workspaces.get_mut(&10).unwrap().is_active = false;
+        workspaces.get_mut(&3).unwrap().is_focused = true;
+        assert_eq!(workspace_id_by_offset(&workspaces, "A", 1), Some(1));
+    }
+
+    #[test]
+    fn window_width_change_handles_tiled_floating_and_invalid_inputs() {
+        assert_eq!(
+            window_width_change(false, 0.05, 1920.0),
+            Some(niri_ipc::SizeChange::AdjustProportion(5.0))
+        );
+        assert_eq!(
+            window_width_change(true, -0.05, 1920.0),
+            Some(niri_ipc::SizeChange::AdjustFixed(-96))
+        );
+        assert_eq!(window_width_change(false, 0.0, 1920.0), None);
+        assert_eq!(window_width_change(false, f64::NAN, 1920.0), None);
+        assert_eq!(window_width_change(true, 0.05, 0.0), None);
+        assert_eq!(window_width_change(true, 0.05, f64::INFINITY), None);
+        assert_eq!(window_width_change(true, 0.0001, 100.0), None);
     }
 
     #[test]

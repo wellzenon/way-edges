@@ -10,6 +10,9 @@ dock {
     pop-duration 1500
     focus-transition-duration 260
     focus-animation-curve "ease-cubic"
+    scroll-action "windows"
+    scroll-resize-step 0.05
+    scroll-cooldown-ms 120
     workspaces {
         show-titles true
         font-size 20

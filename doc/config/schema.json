@@ -501,6 +501,20 @@
         "preview-size": {
           "$ref": "#/$defs/NumOrRelative"
         },
+        "scroll-action": {
+          "$ref": "#/$defs/ScrollAction"
+        },
+        "scroll-cooldown-ms": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 120,
+          "minimum": 0
+        },
+        "scroll-resize-step": {
+          "type": "number",
+          "format": "double",
+          "default": 0.05
+        },
         "transition-duration": {
           "type": "integer",
           "format": "uint64",
@@ -1026,6 +1040,26 @@
             "type",
             "cmd"
           ]
+        }
+      ]
+    },
+    "ScrollAction": {
+      "description": "What scrolling on the dock does.",
+      "oneOf": [
+        {
+          "description": "Cycle focus between the windows of the output (default behavior).",
+          "type": "string",
+          "const": "windows"
+        },
+        {
+          "description": "Switch the active workspace of the dock output.",
+          "type": "string",
+          "const": "workspace"
+        },
+        {
+          "description": "Resize the column of the window under the pointer.",
+          "type": "string",
+          "const": "resize"
         }
       ]
     },
