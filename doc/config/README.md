@@ -1,6 +1,7 @@
 # Configuration
 
 - [Root](root.md)
+- [Session](session.md)
 - [Widget](widget.md)
   - [Workspace](widgets/workspace.md)
   - [Dock](widgets/dock.md)
