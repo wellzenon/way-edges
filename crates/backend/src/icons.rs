@@ -3,7 +3,7 @@
 /// PNG/JPEG decoding via `image`, and RGBA-to-BGRA pixel format conversion
 /// for Cairo compatibility. It is entirely independent of any Window Manager.
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, LazyLock, OnceLock, RwLock};
 
 use freedesktop_icons::SizeScheme;
@@ -11,7 +11,7 @@ use image::imageops::FilterType;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{Options, Tree};
 
-use crate::desktop::list_desktop_files;
+use crate::desktop::{global_desktop_index, parse_raw_desktop};
 use crate::runtime::get_backend_runtime_handle;
 
 static DEFAULT_ICON_THEME: LazyLock<Option<String>> = LazyLock::new(linicon_theme::get_icon_theme);
@@ -283,209 +283,6 @@ async fn load_and_rasterize_icon_async(icon: &IconKey) -> IconStatus {
 // ICON RESOLUTION (FREEDESKTOP)
 // ==========================================
 
-#[derive(Debug, PartialEq, Eq)]
-struct DesktopEntry<'a> {
-    icon: &'a str,
-    class: Option<&'a str>,
-    exec: Option<&'a str>,
-    no_display: bool,
-}
-
-fn desktop_entry(content: &str) -> Option<DesktopEntry<'_>> {
-    let mut lines = content.lines().map(str::trim);
-    lines.find(|line| *line == "[Desktop Entry]")?;
-    let mut icon = None;
-    let mut class = None;
-    let mut exec = None;
-    let mut no_display = false;
-    for line in lines.take_while(|line| !line.starts_with('[')) {
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let value = value.trim();
-        if value.is_empty() {
-            continue;
-        }
-        match key.trim() {
-            "Icon" => icon = Some(value),
-            "StartupWMClass" => class = Some(value),
-            "Exec" => exec = Some(value),
-            "Hidden" if value.eq_ignore_ascii_case("true") => return None,
-            "NoDisplay" => no_display = value.eq_ignore_ascii_case("true"),
-            _ => {}
-        }
-    }
-    Some(DesktopEntry {
-        icon: icon?,
-        class,
-        exec,
-        no_display,
-    })
-}
-
-/// Extracts the executable path or name from a Freedesktop `Exec=` value,
-/// handling quotes, backslash escapes, and leading `env VAR=VAL` wrappers.
-fn exec_command(exec: &str) -> Option<String> {
-    let mut chars = exec.chars().peekable();
-    let mut in_env = false;
-    let mut skip_next = false;
-
-    loop {
-        while chars.peek().is_some_and(|c| c.is_whitespace()) {
-            chars.next();
-        }
-        chars.peek()?;
-
-        let mut token = String::new();
-        let mut quote: Option<char> = None;
-        while let Some(ch) = chars.next() {
-            match quote {
-                Some(q) if ch == q => quote = None,
-                Some('"') if ch == '\\' => {
-                    if let Some(escaped) = chars.next() {
-                        token.push(escaped);
-                    }
-                }
-                Some(_) => token.push(ch),
-                None if ch == '"' || ch == '\'' => quote = Some(ch),
-                None if ch == '\\' => {
-                    if let Some(escaped) = chars.next() {
-                        token.push(escaped);
-                    }
-                }
-                None if ch.is_whitespace() => break,
-                None => token.push(ch),
-            }
-        }
-
-        if token.is_empty() {
-            continue;
-        }
-        if skip_next {
-            skip_next = false;
-            continue;
-        }
-        if !in_env {
-            let base = Path::new(&token)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(&token);
-            if base == "env" {
-                in_env = true;
-                continue;
-            }
-            return Some(token);
-        }
-        if matches!(token.as_str(), "-u" | "--unset" | "-C" | "--chdir") {
-            skip_next = true;
-            continue;
-        }
-        if token.contains('=') || token.starts_with('-') {
-            continue;
-        }
-        return Some(token);
-    }
-}
-
-fn is_generic_launcher(name: &str) -> bool {
-    matches!(
-        name,
-        "sh" | "bash"
-            | "dash"
-            | "zsh"
-            | "fish"
-            | "env"
-            | "flatpak"
-            | "snap"
-            | "xdg-open"
-            | "gio"
-            | "python"
-            | "python3"
-            | "node"
-            | "java"
-    )
-}
-
-fn resolve_exec_names(exec: &str, path_dirs: &[PathBuf]) -> Vec<String> {
-    let Some(cmd) = exec_command(exec) else {
-        return Vec::new();
-    };
-    let mut names = Vec::with_capacity(2);
-    if let Some(name) = Path::new(&cmd).file_name().and_then(|s| s.to_str()) {
-        names.push(name.to_lowercase());
-    }
-    let resolved = if cmd.contains('/') {
-        Some(PathBuf::from(&cmd))
-    } else {
-        path_dirs
-            .iter()
-            .map(|dir| dir.join(&cmd))
-            .find(|path| path.is_file())
-    };
-    if let Some(real_name) = resolved
-        .and_then(|path| {
-            std::fs::canonicalize(&path)
-                .ok()
-                .or_else(|| std::fs::read_link(&path).ok())
-        })
-        .and_then(|path| {
-            path.file_name()
-                .and_then(|s| s.to_str())
-                .map(str::to_lowercase)
-        })
-    {
-        if !names.contains(&real_name) {
-            names.push(real_name);
-        }
-    }
-    names
-}
-
-#[derive(Default)]
-struct DesktopIndex {
-    by_class: HashMap<String, String>,
-    by_id_lower: HashMap<String, String>,
-    by_exec: HashMap<String, String>,
-}
-
-impl DesktopIndex {
-    fn insert(&mut self, stem: Option<&str>, entry: &DesktopEntry<'_>, exec_names: &[String]) {
-        if let Some(class) = entry.class {
-            self.by_class
-                .entry(class.to_owned())
-                .or_insert_with(|| entry.icon.to_owned());
-            self.by_id_lower
-                .entry(class.to_lowercase())
-                .or_insert_with(|| entry.icon.to_owned());
-        }
-        if let Some(stem) = stem {
-            self.by_id_lower
-                .entry(stem.to_lowercase())
-                .or_insert_with(|| entry.icon.to_owned());
-        }
-        if !entry.no_display {
-            for name in exec_names {
-                if !is_generic_launcher(name) {
-                    self.by_exec
-                        .entry(name.clone())
-                        .or_insert_with(|| entry.icon.to_owned());
-                }
-            }
-        }
-    }
-
-    fn lookup(&self, app_id: &str) -> Option<&str> {
-        if let Some(icon) = self.by_class.get(app_id) {
-            return Some(icon);
-        }
-        let lower = app_id.to_lowercase();
-        self.by_id_lower
-            .get(&lower)
-            .or_else(|| self.by_exec.get(&lower))
-            .map(String::as_str)
-    }
-}
-
 fn get_icon_from_desktop_file(app_id: &str) -> Option<String> {
     if app_id.is_empty() || app_id.contains('/') {
         return None;
@@ -494,38 +291,19 @@ fn get_icon_from_desktop_file(app_id: &str) -> Option<String> {
     let entry = dirs
         .find_data_file(format!("applications/{app_id}.desktop"))
         .and_then(|path| std::fs::read_to_string(path).ok());
-    if let Some(entry) = entry.as_deref().and_then(desktop_entry) {
-        return Some(entry.icon.to_owned());
+    if let Some(raw) = entry.as_deref().and_then(parse_raw_desktop) {
+        if !raw.hidden {
+            if let Some(icon) = raw.icon.filter(|s| !s.is_empty()) {
+                return Some(icon);
+            }
+        }
     }
 
     // Some windows use StartupWMClass, different casing, or their resolved binary
-    // name instead of the desktop file ID. Scan XDG directories once on first miss.
-    static DESKTOP_INDEX: LazyLock<DesktopIndex> = LazyLock::new(|| {
-        let mut index = DesktopIndex::default();
-        let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
-            .map(|paths| std::env::split_paths(&paths).collect())
-            .unwrap_or_default();
-        for (_, path) in list_desktop_files() {
-            let Ok(content) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let Some(entry) = desktop_entry(&content) else {
-                continue;
-            };
-            let stem = path.file_stem().and_then(|s| s.to_str());
-            let exec_names = if entry.no_display {
-                Vec::new()
-            } else {
-                entry
-                    .exec
-                    .map(|exec| resolve_exec_names(exec, &path_dirs))
-                    .unwrap_or_default()
-            };
-            index.insert(stem, &entry, &exec_names);
-        }
-        index
-    });
-    DESKTOP_INDEX.lookup(app_id).map(str::to_owned)
+    // name instead of the desktop file ID. Fall back to the shared XDG index.
+    global_desktop_index()
+        .lookup_icon(app_id)
+        .map(str::to_owned)
 }
 
 fn lookup_icon_candidates(
@@ -602,8 +380,7 @@ async fn fetch_icon_pixels(icon: &IconKey) -> Option<(Vec<u8>, i32, i32)> {
             .filter(|t| !t.is_empty())
             .or(DEFAULT_ICON_THEME.as_deref());
 
-        if let Some(image) =
-            lookup_icon_candidates(&names_to_try, size_u16, effective_theme, &load)
+        if let Some(image) = lookup_icon_candidates(&names_to_try, size_u16, effective_theme, &load)
         {
             return Some(image);
         }

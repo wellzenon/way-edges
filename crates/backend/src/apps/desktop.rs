@@ -1,6 +1,10 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::desktop::exec::{
+    binary_in_path, expand_exec_args as expand_raw_exec_args, prepare_terminal_args,
+    resolve_terminal, ExecExpandContext,
+};
 use crate::desktop::{list_desktop_files, parse_raw_desktop};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,17 +49,6 @@ fn current_locales() -> Vec<String> {
     locales
 }
 
-fn try_exec_available(try_exec: &str) -> bool {
-    let path = Path::new(try_exec);
-    if path.is_absolute() {
-        return path.is_file();
-    }
-    let Some(path_env) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path_env).any(|dir| dir.join(try_exec).is_file())
-}
-
 pub fn parse_desktop_entry(
     id: String,
     desktop_path: PathBuf,
@@ -70,7 +63,7 @@ pub fn parse_desktop_entry(
         return None;
     }
     if let Some(try_exec) = &raw.try_exec {
-        if !try_exec_available(try_exec) {
+        if !binary_in_path(try_exec) {
             return None;
         }
     }
@@ -146,117 +139,15 @@ pub fn scan_applications() -> Vec<AppEntry> {
 
 /// Tokenizes a Freedesktop `Exec` line and expands/strips field codes.
 pub fn expand_exec_args(entry: &AppEntry) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    let mut chars = entry.exec.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        if in_quotes {
-            match ch {
-                '"' => in_quotes = false,
-                '\\' => {
-                    if let Some(next) = chars.next() {
-                        current.push(next);
-                    }
-                }
-                _ => current.push(ch),
-            }
-        } else {
-            match ch {
-                '"' => in_quotes = true,
-                '\\' => {
-                    if let Some(next) = chars.next() {
-                        current.push(next);
-                    }
-                }
-                c if c.is_whitespace() => {
-                    if !current.is_empty() {
-                        tokens.push(std::mem::take(&mut current));
-                    }
-                }
-                _ => current.push(ch),
-            }
-        }
-    }
-    if !current.is_empty() {
-        tokens.push(current);
-    }
-
-    let mut out = Vec::with_capacity(tokens.len());
-    for token in tokens {
-        match token.as_str() {
-            "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => {}
-            "%i" => {
-                if let Some(icon) = &entry.icon {
-                    out.push("--icon".to_string());
-                    out.push(icon.to_string());
-                }
-            }
-            "%c" => out.push(entry.name.to_string()),
-            "%k" => out.push(entry.desktop_path.to_string_lossy().into_owned()),
-            _ => {
-                let mut expanded = String::with_capacity(token.len());
-                let mut it = token.chars().peekable();
-                while let Some(c) = it.next() {
-                    if c == '%' {
-                        match it.peek().copied() {
-                            Some('%') => {
-                                it.next();
-                                expanded.push('%');
-                            }
-                            Some('c') => {
-                                it.next();
-                                expanded.push_str(&entry.name);
-                            }
-                            Some('k') => {
-                                it.next();
-                                expanded.push_str(&entry.desktop_path.to_string_lossy());
-                            }
-                            Some(
-                                'f' | 'F' | 'u' | 'U' | 'd' | 'D' | 'n' | 'N' | 'v' | 'm' | 'i',
-                            ) => {
-                                it.next();
-                            }
-                            _ => expanded.push(c),
-                        }
-                    } else {
-                        expanded.push(c);
-                    }
-                }
-                if !expanded.is_empty() {
-                    out.push(expanded);
-                }
-            }
-        }
-    }
-    out
-}
-
-fn resolve_terminal(override_terminal: Option<&str>) -> Option<String> {
-    if let Some(term) = override_terminal.map(str::trim).filter(|s| !s.is_empty()) {
-        return Some(term.to_string());
-    }
-    if let Ok(term) = std::env::var("TERMINAL") {
-        if !term.trim().is_empty() {
-            return Some(term);
-        }
-    }
-    for candidate in [
-        "xdg-terminal-exec",
-        "foot",
-        "alacritty",
-        "kitty",
-        "wezterm",
-        "ghostty",
-        "gnome-terminal",
-        "xterm",
-    ] {
-        if try_exec_available(candidate) {
-            return Some(candidate.to_string());
-        }
-    }
-    None
+    expand_raw_exec_args(
+        &entry.exec,
+        ExecExpandContext {
+            icon: entry.icon.as_deref(),
+            name: Some(entry.name.as_ref()),
+            desktop_path: Some(entry.desktop_path.as_path()),
+        },
+    )
+    .unwrap_or_default()
 }
 
 pub fn launch_app(entry: &AppEntry, terminal_override: Option<&str>) {
@@ -266,7 +157,7 @@ pub fn launch_app(entry: &AppEntry, terminal_override: Option<&str>) {
         return;
     }
 
-    let (program, cmd_args): (String, Vec<String>) = if entry.terminal {
+    let command = if entry.terminal {
         let Some(term) = resolve_terminal(terminal_override) else {
             log::error!(
                 "Cannot launch terminal app '{}': no terminal emulator found",
@@ -274,19 +165,26 @@ pub fn launch_app(entry: &AppEntry, terminal_override: Option<&str>) {
             );
             return;
         };
-        if term == "xdg-terminal-exec" {
-            (term, args)
-        } else {
-            let mut full = Vec::with_capacity(args.len() + 1);
-            full.push("-e".to_string());
-            full.extend(args);
-            (term, full)
+        let app_id = entry.id.strip_suffix(".desktop").unwrap_or(&entry.id);
+        match prepare_terminal_args(args, Some(app_id), &term) {
+            Ok(cmd) => cmd,
+            Err(err) => {
+                log::error!("Cannot launch terminal app '{}': {err}", entry.name);
+                return;
+            }
         }
     } else {
-        (args[0].clone(), args[1..].to_vec())
+        args
     };
 
-    util::shell::spawn_detached(program, cmd_args, entry.working_dir.clone());
+    let Some((program, cmd_args)) = command.split_first() else {
+        return;
+    };
+    util::shell::spawn_detached(
+        program.clone(),
+        cmd_args.to_vec(),
+        entry.working_dir.clone(),
+    );
 }
 
 #[cfg(test)]
